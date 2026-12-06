@@ -41,7 +41,7 @@ CubeMX 导出的 CMake 工程在 VS Code 里通常要手配一堆东西：tasks.
 
 ### 直接运行 exe
 
-到 [Releases](../../releases) 下载 `STM32环境配置助手.exe`，双击即可，不需要装 Python，全程不弹控制台窗口。
+到 [Releases](../../releases) 下载最新的 `STM32-Env-Assistant-vX.Y.exe`，双击即可，不需要装 Python，全程不弹控制台窗口。
 
 ### 从源码运行
 
