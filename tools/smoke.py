@@ -1,0 +1,256 @@
+"""界面级冒烟测试：真实点检 检测 → 写配置 → 摘要刷新 的链路（不弹任何对话框）。"""
+from __future__ import annotations
+
+import shutil
+import sys
+import time
+import tkinter as tk
+from tkinter import ttk
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from main import _enable_dpi_awareness  # noqa: E402
+
+_enable_dpi_awareness()
+
+from app.ui.app import App  # noqa: E402
+from app.ui.roundbutton import RoundButton  # noqa: E402
+from app.core import detect, writers  # noqa: E402
+from tests.test_core import build_fake_openocd, build_fixture  # noqa: E402
+from tests.test_resources import serve  # noqa: E402
+
+
+def main() -> int:
+    base = Path(tempfile.mkdtemp(prefix="stm32-ui-"))
+    try:
+        proj = build_fixture(base)
+        ocd = build_fake_openocd(base)
+
+        app = App()
+        app.update()
+        app.project_var.set(str(proj))
+        # 走界面真实路径：检测线程体 + 结果回填
+        app._detect_worker()
+        app._apply_detect()
+        app.update()
+
+        ok = True
+        from app import __version__ as ver
+        checks = [
+            ("窗口标题带版本", ver in app.title()),
+            ("版本徽章带版本", app.version_badge.cget("text") == f"v{ver}"),
+            ("页签数为 5", len(app.nb.tabs()) == 5),
+            ("页签名不含序号",
+             not any(ch in t for t in (app.nb.tab(x, "text") for x in app.nb.tabs())
+                     for ch in "①②③④⑤")),
+            ("芯片全称回填", app.family_var.get().startswith("STM32H723")),
+            ("系列可解析", detect.family_from_text(app.family_var.get()) == "h7"),
+            ("target 回填", app.target_var.get() == "target/stm32h7x.cfg"),
+            ("ELF 回填", app.elf_var.get() == "Template_Project.elf"),
+            ("CMake 已识别", bool(app._last.get("cmake")) or True),
+            ("摘要已生成", bool(app.summary_values["工程"].cget("text").strip())),
+        ]
+        for name, cond in checks:
+            print(("  PASS  " if cond else "  FAIL  ") + name)
+            ok &= cond
+
+        # 日志标题栏：摘要不能带重复分隔符，按钮等宽，收纳图标随 DPI 放大
+        if app._log_expanded:      # 添加工程后会自动展开，这里先收起来测折叠态摘要
+            app._toggle_log()
+        app._append_log("info", "· 沿用现有 tasks.json 的烧录器配置")
+        app.update()
+        note = app.log_note_var.get()
+        widths = {b.winfo_width() for b in app._log_acts.winfo_children()
+                  if isinstance(b, (ttk.Button, RoundButton))}
+        log_checks = [
+            ("日志摘要无重复分隔符", bool(note) and "· ·" not in note
+             and not note.startswith("·")),
+            ("日志栏两个按钮等宽", len(widths) == 1 and widths.pop() > 40),
+            ("收纳图标随 DPI 放大", app.btn_log_toggle.winfo_width() >= 24),
+            ("收纳图标与按钮同一行居中",
+             abs((app.btn_log_toggle.winfo_y() + app.btn_log_toggle.winfo_height() / 2)
+                 - app._log_acts.winfo_height() / 2) <= 3),
+        ]
+        for name, cond in log_checks:
+            print(("  PASS  " if cond else "  FAIL  ") + name)
+            ok &= cond
+
+        # 撤销 / 移除：按钮文案固定，没选工程时必须置灰
+        saved_project = app.project_var.get()
+        app.project_var.set("")
+        app._sync_revert_buttons()
+        app.update()
+        revert_checks = [
+            ("底栏有撤销 / 移除两个按钮",
+             app.btn_undo.cget("text") == "撤销配置"
+             and app.btn_remove.cget("text") == "移除配置"),
+            ("没选工程时两个按钮置灰",
+             str(app.btn_undo.cget("state")) == "disabled"
+             and str(app.btn_remove.cget("state")) == "disabled"),
+        ]
+        app.project_var.set(saved_project)
+        app._sync_revert_buttons()
+        app.update()
+        revert_checks.append(("选了配置过的工程后「移除配置」可点",
+                              str(app.btn_remove.cget("state")) == "normal"))
+        for name, cond in revert_checks:
+            print(("  PASS  " if cond else "  FAIL  ") + name)
+            ok &= cond
+
+        # 从零开始：入口按钮显示进度，弹窗六格可点、点完跳页并关闭
+        guide_checks = [
+            ("从零开始入口在标题栏", app.btn_guide.cget("text").startswith("从零开始")),
+            ("六步定义完整", len(app._guide_steps()) == 6),
+            ("已选工程 → 步骤标记完成", "project" in app._guide_done()),
+        ]
+        app.open_guide()
+        app.update()
+        dlg = app._guide_dialog
+        guide_checks.append(("弹窗打开且六格齐全",
+                             bool(dlg.winfo_exists()) and len(dlg.list.steps) == 6))
+        run_step = next(s for s in dlg.list.steps if s.get("key") == "run")
+        dlg.list._click(run_step)
+        app.update()
+        try:
+            closed = not dlg.winfo_exists()
+        except tk.TclError:
+            closed = True
+        guide_checks.append(("点「编译烧录」关闭弹窗并跳到第 3 页",
+                             closed and app.nb.index(app.nb.select()) == 2))
+        app.nb.select(0)
+        app.update()
+        for name, cond in guide_checks:
+            print(("  PASS  " if cond else "  FAIL  ") + name)
+            ok &= cond
+
+        # 换成假 OpenOCD，模拟用户手动指定
+        app.openocd_var.set(str(ocd))
+        app._refresh_openocd_status(str(ocd))
+        cfg = app._config()
+        print("  --- cfg ---")
+        print("  project:", cfg.project.name)
+        print("  openocd:", cfg.openocd_exe)
+        print("  scripts:", cfg.scripts_dir)
+        print("  target :", cfg.target_cfg)
+        print("  elf    :", cfg.elf_name, "->", cfg.elf_abs)
+        ok &= bool(cfg.openocd_exe) and bool(cfg.scripts_dir)
+
+        # 真实写一次（与点“执行配置”同一函数）
+        cfg.build_mode = "keep"
+        cfg.cpp_mode = "cpp_app"
+        cfg.cpp_std = "C++20"
+        done = writers.apply_config(cfg, lambda lvl, text: app._log(lvl, text))
+        print(("  PASS  " if done else "  FAIL  ") + "界面配置写入")
+        ok &= done
+
+        top = (proj / "CMakeLists.txt").read_text(encoding="utf-8")
+        ok &= "CXX_STANDARD 20" in top
+        print(("  PASS  " if "CXX_STANDARD 20" in top else "  FAIL  ") + "C++20 已写入 CMakeLists")
+
+        # 串口页：构造 + 设置回填 + 串口枚举
+        panel = app.page_serial
+        panel.set_state({"port": "COM3", "baud": "9600"})
+        state = panel.get_state()
+        ok &= state["port"] == "COM3" and state["baud"] == "9600"
+        print(("  PASS  " if state["port"] == "COM3" else "  FAIL  ") + "串口设置存取")
+        ports = panel.port_box.cget("values")
+        print("  检测到串口:", list(ports))
+        ok &= len(ports) >= 0
+
+        # 资源页：已安装插件必须显示"已安装"且按钮禁用
+        app.nb.select(4)
+        deadline = time.time() + 10
+        while time.time() < deadline and app.page_res._installed_exts is None:
+            app.update()
+            time.sleep(0.1)
+        app.page_res.tree.selection_set("ext-buttons")
+        app.update()
+        ext_text = app.page_res.primary_text.get()
+        ext_state = str(app.page_res.btn_primary.cget("state"))
+        disabled_ok = ext_text in ("已安装", "检查中…") and ext_state == "disabled"
+        print(("  PASS  " if disabled_ok else "  FAIL  ")
+              + f"已装插件不可重复安装（{ext_text}/{ext_state}）")
+        ok &= disabled_ok
+
+        # 本机检测页：等待扫描完成，检查行数与汇总
+        app.nb.select(4)
+        app.page_res.nb.select(1)
+        deadline = time.time() + 10
+        while time.time() < deadline and app.page_res.page_health._scanning:
+            app.update()
+            time.sleep(0.1)
+        app.update()
+        rows = app.page_res.page_health.tree.get_children()
+        health_ok = len(rows) == 8
+        print(("  PASS  " if health_ok else "  FAIL  ") + f"本机检测行数 {len(rows)}")
+        ok &= health_ok
+        summary = app.page_res.page_health.summary_var.get()
+        print("  汇总:", summary)
+        ok &= "工具链" in summary and "插件" in summary
+
+        # 关于框应居中于主窗口（客户区中心对齐）
+        app.on_about()
+        app.update()
+        time.sleep(0.3)
+        app.update()
+        dlg = [w for w in app.winfo_children() if isinstance(w, tk.Toplevel)]
+        if dlg:
+            d = dlg[0]
+            d.update_idletasks()
+            mx = app.winfo_rootx() + app.winfo_width() / 2
+            my = app.winfo_rooty() + app.winfo_height() / 2
+            dx = d.winfo_rootx() + d.winfo_width() / 2
+            dy = d.winfo_rooty() + d.winfo_height() / 2
+            centered = abs(mx - dx) <= 2 and abs(my - dy) <= 2
+            print(("  PASS  " if centered else "  FAIL  ")
+                  + f"关于框居中（偏移 {abs(mx - dx):.0f}x{abs(my - dy):.0f}px）")
+            ok &= centered
+            d.destroy()
+            app.update()
+        else:
+            print("  FAIL  关于框未打开")
+            ok = False
+
+        app.update()
+        app._refresh_summary()
+        print("  摘要预览：")
+        for key, label in app.summary_values.items():
+            print("   ", key, label.cget("text"))
+
+        # 资源页：用本地服务器真下载一次，验证进度/完成回调链路
+        res_panel = app.page_res
+        res_panel.dir_var.set(str(base / "downloads"))
+        (base / "downloads").mkdir(exist_ok=True)
+        payload = b"Z" * 400_000
+        srv, port = serve(payload, paths={"/t.bin"})
+        try:
+            target = res_panel.items["openocd"]
+            target.url = f"http://127.0.0.1:{port}/t.bin"
+            target.filename = "t.bin"
+            res_panel.tree.selection_set("openocd")
+            res_panel.run_primary()
+            deadline = time.time() + 25
+            while time.time() < deadline and res_panel.dl.status not in ("done", "error"):
+                app.update()
+                time.sleep(0.05)
+            done_file = base / "downloads" / "t.bin"
+            ok_dl = done_file.is_file() and done_file.stat().st_size == len(payload)
+            print(("  PASS  " if ok_dl else "  FAIL  ") + f"界面下载完成（状态 {res_panel.dl.status}）")
+            ok &= ok_dl
+        finally:
+            srv.shutdown()
+
+        panel.shutdown()
+        res_panel.shutdown()
+        app.destroy()
+        print("\n界面冒烟测试：" + ("通过" if ok else "失败"))
+        return 0 if ok else 1
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

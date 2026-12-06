@@ -1,0 +1,24 @@
+# 生成物
+__pycache__/
+*.py[cod]
+build_py/
+dist/
+build/
+*.spec
+.pytest_cache/
+.venv/
+venv/
+
+# 打包产物（发版走 GitHub Releases，不进仓库）
+*.exe
+
+# 开发截图由 tools/shot.py 等脚本生成，随时可重建
+tools/*.png
+
+# 运行时产生的日志与备份
+*.log
+.stm32-env-backups/
+
+# 编辑器
+.vscode/
+.idea/
