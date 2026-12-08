@@ -23,10 +23,60 @@ KNOWN_FAMILIES = [
 
 DEVICE_INTERFACES = [
     ("DAPLink / CMSIS-DAP", "interface/cmsis-dap.cfg", "swd"),
-    ("ST-Link", "interface/stlink.cfg", "swd"),
+    ("ST-Link", "interface/stlink.cfg", "hla_swd"),
+    ("ST-Link (dapdirect)", "interface/stlink-dap.cfg", "dapdirect_swd"),
     ("J-Link", "interface/jlink.cfg", "swd"),
     ("自定义", "", ""),
 ]
+
+# 传输协议候选（下拉框用）
+TRANSPORTS = ["swd", "jtag", "hla_swd", "hla_jtag", "dapdirect_swd", "dapdirect_jtag"]
+
+# OpenOCD 0.12 的 interface/stlink.cfg 挂的是 HLA 驱动：只认 hla_swd / hla_jtag，
+# 写纯 "swd" 会报 "Debug adapter doesn't support 'swd' transport"。
+# HLA 也不接受任意 adapter speed（离散档位），所以这两类传输不写时钟。
+HLA_TRANSPORTS = ("hla_swd", "hla_jtag")
+
+# interface 文件名 → 默认传输协议（从 tasks.json 回填时用）
+INTERFACE_TRANSPORTS = {
+    "cmsis-dap": "swd",
+    "jlink": "swd",
+    "stlink": "hla_swd",
+    "stlink-v2": "hla_swd",
+    "stlink-v2-1": "hla_swd",
+    "stlink-dap": "dapdirect_swd",
+}
+
+
+def is_hla(transport: str) -> bool:
+    """HLA 驱动（板载 ST-Link 常见）只认 hla_swd / hla_jtag。"""
+    return (transport or "").strip().lower().startswith("hla_")
+
+
+def default_transport(interface_cfg: str) -> str:
+    """按 interface 配置文件名推断传输协议；认不出就按 swd 处理。"""
+    name = Path(interface_cfg or "").stem.lower()
+    return INTERFACE_TRANSPORTS.get(name, "swd")
+
+
+def normalize_transport(interface_cfg: str, transport: str) -> str:
+    """把「interface + 传输」纠正成当前 OpenOCD 真能接受的一对。
+
+    - stlink.cfg / stlink-v2*.cfg → hla_swd / hla_jtag（HLA 驱动不认 swd）
+    - stlink-dap.cfg → dapdirect_swd / dapdirect_jtag（dapdirect 也不认 swd）
+    其余 interface 原样返回，空值补 swd。
+    """
+    t = (transport or "").strip().lower()
+    name = Path(interface_cfg or "").stem.lower()
+    if name in ("stlink", "stlink-v2", "stlink-v2-1"):
+        if t in HLA_TRANSPORTS:
+            return t
+        return "hla_jtag" if t == "jtag" else "hla_swd"
+    if name == "stlink-dap":
+        if t in ("dapdirect_swd", "dapdirect_jtag"):
+            return t
+        return "dapdirect_jtag" if t == "jtag" else "dapdirect_swd"
+    return t or "swd"
 
 
 def read_text(path: Path) -> str:

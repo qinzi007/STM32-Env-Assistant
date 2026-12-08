@@ -11,7 +11,7 @@ import threading
 from pathlib import Path
 
 from . import detect
-from .writers import Config
+from .writers import Config, openocd_args
 
 CREATE_NO_WINDOW = 0x08000000
 
@@ -179,13 +179,6 @@ def openocd_flash(cfg: Config, log) -> bool:
     if not (cfg.openocd_exe and Path(cfg.openocd_exe).is_file()):
         log("err", "未找到 openocd.exe")
         return False
-    args = [
-        "-s", cfg.scripts_dir,
-        "-f", cfg.interface_cfg,
-        "-c", f"transport select {cfg.transport}",
-        "-c", f"adapter speed {cfg.adapter_speed}",
-        "-f", cfg.target_cfg,
-        "-c", f"program {{{elf.as_posix()}}} verify reset exit",
-    ]
+    args = openocd_args(cfg, elf.as_posix())
     log("step", "烧录固件")
     return Runner(log).run(cfg.openocd_exe, args, cfg.project, _tool_paths(cfg)) == 0

@@ -271,6 +271,56 @@ def main() -> int:
         need_fresh, why_fresh = runner.needs_configure(writers.Config(project=fresh))
         check("无缓存也要求重建", need_fresh and "缺少" in why_fresh, why_fresh)
 
+        print("\n[10] ST-Link 的 HLA 传输")
+        hla_cfg = writers.Config(
+            project=proj,
+            openocd_exe=str(ocd_root / "bin" / "openocd.exe"),
+            scripts_dir=str(detect.resolve_scripts(ocd_root)),
+            interface_cfg="interface/stlink.cfg",
+            transport="hla_swd",
+            adapter_speed=2000,
+            target_cfg="target/stm32f1x.cfg",
+            elf_name="Demo_Project.elf",
+            device_name="ST-Link",
+        )
+        hla_args = writers.openocd_args(hla_cfg, "build/Debug/Demo_Project.elf")
+        check("HLA 传 hla_swd", "transport select hla_swd" in hla_args, str(hla_args))
+        check("HLA 不写 adapter speed",
+              not any(str(a).startswith("adapter speed") for a in hla_args), str(hla_args))
+        check("HLA 仍带 program/verify/reset",
+              any("program {" in str(a) and "verify reset exit" in str(a) for a in hla_args))
+
+        swd_args = writers.openocd_args(cfg, "build/Debug/Demo_Project.elf")
+        check("普通 SWD 仍写 adapter speed",
+              "adapter speed 2000" in swd_args, str(swd_args))
+
+        hla_tasks = writers.build_tasks(hla_cfg)
+        task_args = " ".join(str(a) for a in hla_tasks[1]["args"])
+        check("tasks.json 里 HLA 不带时钟", "adapter speed" not in task_args, task_args)
+        check("tasks.json 里 HLA 用 hla_swd", "transport select hla_swd" in task_args, task_args)
+
+        check("interface 推断传输：stlink → hla_swd",
+              detect.default_transport("interface/stlink.cfg") == "hla_swd")
+        check("interface 推断传输：stlink-dap → dapdirect_swd",
+              detect.default_transport("interface/stlink-dap.cfg") == "dapdirect_swd")
+        check("is_hla 判定", detect.is_hla("hla_jtag") and not detect.is_hla("swd"))
+        check("纠正 stlink.cfg + swd → hla_swd",
+              detect.normalize_transport("interface/stlink.cfg", "swd") == "hla_swd")
+        check("纠正 stlink.cfg + jtag → hla_jtag",
+              detect.normalize_transport("interface/stlink.cfg", "jtag") == "hla_jtag")
+        check("纠正 stlink-dap + swd → dapdirect_swd",
+              detect.normalize_transport("interface/stlink-dap.cfg", "swd") == "dapdirect_swd")
+        check("cmsis-dap 的 swd 原样保留",
+              detect.normalize_transport("interface/cmsis-dap.cfg", "swd") == "swd")
+        bad = writers.build_tasks(writers.Config(
+            project=proj, openocd_exe="openocd", scripts_dir="s",
+            interface_cfg="interface/stlink.cfg", transport="swd", adapter_speed=2000,
+            target_cfg="target/stm32f1x.cfg", elf_name="x.elf"))
+        bad_args = " ".join(str(a) for a in bad[1]["args"])
+        check("错误组合不会漏到 tasks.json（swd + 时钟都不该出现）",
+              "transport select hla_swd" in bad_args and "adapter speed" not in bad_args,
+              bad_args)
+
         print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
         return 0 if FAIL == 0 else 1
     finally:

@@ -398,6 +398,24 @@ def apply_user_sources(project: Path, names: list[str]) -> tuple[bool, str]:
 # ---------------------------------------------------------------- VS Code 配置
 
 
+def openocd_args(cfg: Config, program: str) -> list[str]:
+    """OpenOCD 烧录参数（tasks.json 与界面内烧录共用，避免两处写法漂移）。
+
+    HLA 驱动（interface/stlink.cfg 在 OpenOCD 0.12 就是 HLA）只认
+    hla_swd / hla_jtag，且 adapter speed 只接受离散档位，所以这类传输
+    不写 transport select swd、也不写时钟，用驱动默认值。
+    """
+    transport = detect.normalize_transport(cfg.interface_cfg, cfg.transport)
+    args = ["-s", cfg.scripts_dir,
+            "-f", cfg.interface_cfg,
+            "-c", f"transport select {transport}"]
+    if not detect.is_hla(transport):
+        args += ["-c", f"adapter speed {cfg.adapter_speed}"]
+    args += ["-f", cfg.target_cfg,
+             "-c", f"program {{{program}}} verify reset exit"]
+    return args
+
+
 def build_tasks(cfg: Config) -> list[dict]:
     cmake = cfg.cmake_path or "cmake"
     build_args = "--build --preset Debug" if cfg.has_presets else "--build build/Debug"
@@ -424,14 +442,7 @@ def build_tasks(cfg: Config) -> list[dict]:
             "label": flash_label,
             "type": "process",
             "command": cfg.openocd_exe,
-            "args": [
-                "-s", cfg.scripts_dir,
-                "-f", cfg.interface_cfg,
-                "-c", f"transport select {cfg.transport}",
-                "-c", f"adapter speed {cfg.adapter_speed}",
-                "-f", cfg.target_cfg,
-                "-c", f"program {{${{command:cmake.buildDirectory}}/{cfg.elf_name}}} verify reset exit",
-            ],
+            "args": openocd_args(cfg, "${command:cmake.buildDirectory}/" + cfg.elf_name),
             "options": {"cwd": "${workspaceFolder}"},
             "problemMatcher": [],
             "presentation": {
@@ -574,7 +585,8 @@ def plan_actions(cfg: Config) -> list[str]:
     if cfg.openocd_exe:
         lines.append(f"OpenOCD：{cfg.openocd_exe}")
         lines.append(f"scripts：{cfg.scripts_dir}")
-    lines.append(f"烧录器：{cfg.device_name} → {cfg.interface_cfg}（{cfg.transport} @ {cfg.adapter_speed} kHz）")
+    speed_text = "HLA 默认时钟" if detect.is_hla(cfg.transport) else f"{cfg.adapter_speed} kHz"
+    lines.append(f"烧录器：{cfg.device_name} → {cfg.interface_cfg}（{cfg.transport} · {speed_text}）")
     lines.append(f"目标：{cfg.target_cfg}")
     lines.append(f"固件：build/Debug/{elf_name}")
     lines.append("")

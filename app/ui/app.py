@@ -297,18 +297,29 @@ class App(tk.Tk):
                                        width=18)
         self.device_box.grid(row=1, column=0, sticky="ew")
         self.device_box.bind("<<ComboboxSelected>>", self._on_device_change)
-        ttk.Entry(g, textvariable=self.interface_var, width=14).grid(
-            row=1, column=1, sticky="ew", padx=(10, 0))
+        iface_entry = ttk.Entry(g, textvariable=self.interface_var, width=14)
+        iface_entry.grid(row=1, column=1, sticky="ew", padx=(10, 0))
+        # 手改 interface 后立刻把传输协议纠正过来（stlink.cfg 只能配 hla_swd）
+        iface_entry.bind("<FocusOut>", self._sync_transport_from_iface)
+        iface_entry.bind("<Return>", self._sync_transport_from_iface)
 
         g2 = tk.Frame(body, bg=theme.CARD)
         g2.pack(fill="x", pady=(8, 0))
         tk.Label(g2, text="传输协议", bg=theme.CARD, fg=theme.MUTED,
-                 font=self.fonts["small"]).pack(side="left", padx=(0, 8))
+                 font=self.fonts["small"]).grid(row=0, column=0, sticky="w", padx=(0, 8))
         ttk.Combobox(g2, textvariable=self.transport_var, state="readonly",
-                     values=["swd", "jtag"], width=6).pack(side="left", padx=(0, 24))
-        tk.Label(g2, text="SWD 时钟 (kHz)", bg=theme.CARD, fg=theme.MUTED,
+                     values=detect.TRANSPORTS, width=14).grid(row=0, column=1, sticky="w")
+        # HLA 驱动只接受离散时钟档位，这种传输下藏掉 kHz 输入，避免写进无效值
+        self.speed_box = tk.Frame(g2, bg=theme.CARD)
+        self.speed_box.grid(row=0, column=2, sticky="w", padx=(24, 0))
+        tk.Label(self.speed_box, text="SWD 时钟 (kHz)", bg=theme.CARD, fg=theme.MUTED,
                  font=self.fonts["small"]).pack(side="left", padx=(0, 8))
-        ttk.Entry(g2, textvariable=self.speed_var, width=7).pack(side="left")
+        ttk.Entry(self.speed_box, textvariable=self.speed_var, width=7).pack(side="left")
+        self.hla_hint = tk.Label(g2, text="时钟由 HLA 驱动决定，默认约 1000 kHz",
+                                 bg=theme.CARD, fg=theme.MUTED, font=self.fonts["small"],
+                                 anchor="w", justify="left", wraplength=420)
+        self._sync_speed_state()
+        self.transport_var.trace_add("write", lambda *_: self._sync_speed_state())
 
         body = self._card(cols, "工具链", "未找到时沿用原有配置", grid=(1, 1))
         self.tool_labels: dict[str, tk.Label] = {}
@@ -511,13 +522,15 @@ class App(tk.Tk):
         cmake_ver = tool_version(self._last.get("cmake") or "")
         gcc_ver = tool_version(self._last.get("gcc") or "")
 
+        transport = self.transport_var.get() or "swd"
+        speed = ("（HLA 默认时钟）" if detect.is_hla(transport)
+                 else f"@ {self.speed_var.get()} kHz")
         values = {
             "工程": project.name,
             "芯片": chip,
             "固件": elf,
             "目标": target,
-            "烧录": f"{self.device_var.get()} · {self.transport_var.get()}"
-                    f" @ {self.speed_var.get()} kHz",
+            "烧录": f"{self.device_var.get()} · {transport} {speed}".strip(),
             "接口": iface,
             "OpenOCD": ocd_root,
             "工具": f"CMake {cmake_ver} · GCC {gcc_ver}",
@@ -828,6 +841,32 @@ class App(tk.Tk):
                 self.interface_var.set(iface)
                 self.transport_var.set(transport)
                 break
+        self._sync_speed_state()
+
+    def _sync_transport_from_iface(self, _event=None) -> None:
+        """interface 与传输协议必须成对：手改了 interface 就顺手纠正协议。"""
+        iface = self.interface_var.get().strip()
+        if not iface:
+            return
+        current = self.transport_var.get()
+        fixed = detect.normalize_transport(iface, current)
+        if fixed != current:
+            self.transport_var.set(fixed)
+            self._log("info", f"{Path(iface).name} 只接受 {fixed}，传输协议已自动纠正")
+            self._refresh_summary()
+
+    def _sync_speed_state(self, _event=None) -> None:
+        """HLA 传输下藏掉时钟输入：驱动只认离散档位，写 kHz 反而会报错。"""
+        hla = detect.is_hla(self.transport_var.get())
+        try:
+            if hla:
+                self.speed_box.grid_remove()
+                self.hla_hint.grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+            else:
+                self.hla_hint.grid_remove()
+                self.speed_box.grid()
+        except AttributeError:
+            pass
 
     def _sync_build_warning(self) -> None:
         """删除类选项给出与风险相称的视觉提示，避免和普通单选项混在一起。"""
@@ -1029,14 +1068,19 @@ class App(tk.Tk):
             self._refresh_openocd_status(openocd["root"])
             iface = presets.get("interface")
             if iface:
-                self._apply_interface(iface)
-                self._log("info", f"沿用现有 tasks.json 的烧录器配置：{iface}")
+                self._apply_interface(iface, presets.get("transport", ""))
+                if presets.get("speed"):
+                    self.speed_var.set(presets["speed"])
+                self._sync_speed_state()
+                self._log("info", "沿用现有 tasks.json 的烧录器配置："
+                                  f"{iface} · {self.transport_var.get()}")
         elif presets:
             root = presets.get("root") or ""
             if root:
                 self.openocd_var.set(root)
                 self._refresh_openocd_status(root)
-                self._apply_interface(presets.get("interface", ""))
+                self._apply_interface(presets.get("interface", ""),
+                                      presets.get("transport", ""))
         else:
             self._refresh_openocd_status("")
 
@@ -1097,13 +1141,16 @@ class App(tk.Tk):
         else:
             self.openocd_status.configure(text="未检测到 OpenOCD，可手动指定安装目录", fg=theme.AMBER)
 
-    def _apply_interface(self, iface: str) -> None:
+    def _apply_interface(self, iface: str, transport: str = "") -> None:
         iface = iface.strip()
         if not iface:
             return
         name = Path(iface).stem.lower()
+        # stlink-v2 / stlink-v2-1 只是 stlink.cfg 的废弃别名，写进 tasks.json 会多一行 WARNING
+        if name in ("stlink-v2", "stlink-v2-1"):
+            name = "stlink"
         table = {"cmsis-dap": "DAPLink / CMSIS-DAP", "stlink": "ST-Link",
-                 "stlink-v2": "ST-Link", "jlink": "J-Link"}
+                 "stlink-dap": "ST-Link (dapdirect)", "jlink": "J-Link"}
         label = table.get(name)
         if label:
             self._suppress_device_event = True
@@ -1115,6 +1162,9 @@ class App(tk.Tk):
             self.device_var.set("自定义")
             self._suppress_device_event = False
             self.interface_var.set(iface if "/" in iface else f"interface/{iface}")
+        # tasks.json 里写了就以它为准；和 interface 不成对时按驱动纠正（stlink → hla_swd）
+        self.transport_var.set(detect.normalize_transport(iface, transport))
+        self._sync_speed_state()
 
     def _prefill_from_tasks(self, project: Path) -> dict:
         path = project / ".vscode" / "tasks.json"
@@ -1270,7 +1320,7 @@ class App(tk.Tk):
             openocd_exe=self._openocd_exe() or "",
             scripts_dir=self._scripts_dir() or "",
             interface_cfg=iface,
-            transport=self.transport_var.get() or "swd",
+            transport=detect.normalize_transport(iface, self.transport_var.get()),
             adapter_speed=speed,
             target_cfg=target,
             elf_name=self.elf_var.get().strip() or detect.detect_elf_name(project),
@@ -1580,6 +1630,12 @@ class App(tk.Tk):
                          (self.fix_sources_var, "fix_sources")):
             if key in data:
                 var.set(bool(data[key]))
+
+        # 旧版本存下来的 stlink.cfg + swd 是烧不了的（HLA 不认 swd），按 interface 纠正一次
+        fixed = detect.normalize_transport(self.interface_var.get(), self.transport_var.get())
+        if fixed != self.transport_var.get():
+            self.transport_var.set(fixed)
+        self._sync_speed_state()
 
         serial_state = data.get("serial")
         if isinstance(serial_state, dict):

@@ -14,6 +14,17 @@ from app import __version__
 # 新版本放最前面；每次更新加一条
 CHANGELOG: list[dict] = [
     {
+        "version": "2.7",
+        "date": "2026-12-08",
+        "items": [
+            "修复烧录被写坏：OpenOCD 0.12 的 interface/stlink.cfg 挂的是 HLA 驱动，只认 hla_swd / hla_jtag，之前一律写 transport select swd 会报 Debug adapter doesn't support 'swd' transport",
+            "ST-Link 默认改用 interface/stlink.cfg + hla_swd，且不再写 adapter speed（HLA 只接受离散档位，交给驱动默认的约 1000 kHz）",
+            "新增「ST-Link (dapdirect)」：interface/stlink-dap.cfg + dapdirect_swd；独立调试器想要更快的 dapdirect 就选它，dapdirect 同样不认纯 swd",
+            "interface 与 transport 成套校验：手改 interface 后自动纠正协议并提示，tasks.json 回填时也读取已有 transport/时钟，旧配置里的 stlink-v2.cfg（已废弃别名）归一成 stlink.cfg",
+            "tasks.json 与界面内「烧录」共用同一份参数生成逻辑，不再各写一套",
+        ],
+    },
+    {
         "version": "2.6",
         "date": "2026-12-06",
         "items": [

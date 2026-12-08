@@ -78,6 +78,41 @@ def main() -> int:
             print(("  PASS  " if cond else "  FAIL  ") + name)
             ok &= cond
 
+        # 烧录器：ST-Link 必须走 HLA（hla_swd），并且藏掉 kHz 输入
+        app.device_var.set("ST-Link")
+        app._on_device_change()
+        app.update()
+        hla_ok = (app.interface_var.get() == "interface/stlink.cfg"
+                  and app.transport_var.get() == "hla_swd"
+                  and not app.speed_box.winfo_manager()
+                  and bool(app.hla_hint.winfo_manager()))
+        print(("  PASS  " if hla_ok else "  FAIL  ")
+              + f"ST-Link 走 HLA（{app.transport_var.get()}，时钟框隐藏）")
+        ok &= hla_ok
+
+        app.device_var.set("ST-Link (dapdirect)")
+        app._on_device_change()
+        app.update()
+        dap_ok = (app.interface_var.get() == "interface/stlink-dap.cfg"
+                  and app.transport_var.get() == "dapdirect_swd"
+                  and bool(app.speed_box.winfo_manager()))
+        print(("  PASS  " if dap_ok else "  FAIL  ")
+              + f"dapdirect 走 dapdirect_swd（{app.transport_var.get()}，时钟框恢复）")
+        ok &= dap_ok
+
+        # 手改 interface 成 stlink.cfg 时，协议要自动从 swd 纠正成 hla_swd
+        app.transport_var.set("swd")
+        app.interface_var.set("interface/stlink.cfg")
+        app._sync_transport_from_iface()
+        fix_ok = app.transport_var.get() == "hla_swd" and not app.speed_box.winfo_manager()
+        print(("  PASS  " if fix_ok else "  FAIL  ") + "手改 interface 后协议自动纠正")
+        ok &= fix_ok
+
+        # 恢复默认调试器，后面写配置仍按 DAPLink 走
+        app.device_var.set("DAPLink / CMSIS-DAP")
+        app._on_device_change()
+        app.update()
+
         # 撤销 / 移除：按钮文案固定，没选工程时必须置灰
         saved_project = app.project_var.get()
         app.project_var.set("")
