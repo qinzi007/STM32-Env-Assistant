@@ -1,295 +1,408 @@
-"""串口助手页：连接参数、接收区、发送区、定时发送。"""
+"""串口助手页：左侧连接参数，右侧对话式收发（每条消息一个气泡）。
+
+布局参考聊天式串口工具：参数集中在左边，右边从上到下是
+消息区 → 状态条 → 输入区；接收按行拆成气泡，发送默认补 CRLF。
+"""
 from __future__ import annotations
 
 import time
 import tkinter as tk
+from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
 from app.core import serial_port as sp
 from app.ui import theme
-from app.ui.roundbutton import RoundButton
-from app.ui.roundcard import RoundCard
 from app.ui.flatcheck import FlatCheck
 from app.ui.flatradio import FlatRadio
-from app.ui.iconbutton import IconButton
+from app.ui.roundbutton import RoundButton
+from app.ui.roundcard import RoundCard, draw_round_rect, scale_factor
 
 
 class SerialPanel(tk.Frame):
+    MAX_MESSAGES = 400          # 超过就丢最旧的，避免长时间跑内存涨飞
+    MAX_TEXT = 2000             # 单条消息最多显示的字符数
+    RX_IDLE_FLUSH = 0.18        # 没有换行时，静默这么久就把半行吐出来（应对 "R0" 这类提示符）
+
     def __init__(self, master: tk.Misc, fonts: dict, log) -> None:
         super().__init__(master, bg=theme.BG)
         self.fonts = fonts
         self.log = log
         self.link = sp.SerialLink()
-        self._timer_id: str | None = None
-        self._remaining = 0
-        self._autoscroll = tk.BooleanVar(value=True)
-        self._timestamp = tk.BooleanVar(value=False)
-        self._last_rx_time = 0.0
+        self._k = scale_factor(self)
         self._decoder = sp.IncrementalTextDecoder()
-        self._pending: list[str] = []
-        self._recv_chars = 0
-        self._placeholder_on = False
+
+        self._rx_buf = ""
+        self._rx_last = 0.0
+        self._messages: list[dict] = []
+        self._seq = 0
+        self._y = 0
+        self._chat_w = 0
+        self._render_job: str | None = None
+        self._placeholder = "未连接 · 选择串口后点「打开串口」"
+
+        self._timer_id: str | None = None
+        self._times_left = 0
+        self._open_port = ""
+        self._port_map: dict[str, str] = {}
         self._port_tick = 0
         self._port_miss = 0
-        self._open_port = ""
-        self._expanded: str | None = None      # None | "recv" | "send"
-        self._recv_wrap: tk.Frame | None = None
-        self._send_wrap: tk.Frame | None = None
 
-        self.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
-        self._build_conn()
-        self._build_body()
+        # ---- 连接参数
+        self.port_var = tk.StringVar()
+        self.baud_var = tk.StringVar(value="115200")
+        self.databits_var = tk.StringVar(value="8")
+        self.stopbits_var = tk.StringVar(value="1")
+        self.parity_var = tk.StringVar(value="无校验")
+        self.flow_var = tk.StringVar(value="无")
+        self.reset_mode_var = tk.StringVar(value="DTR 脉冲")
+        self.state_var = tk.StringVar(value="未连接")
+
+        # ---- 显示与发送选项：换行默认开，符合"发送消息默认换行"
+        self.recv_hex = tk.BooleanVar(value=False)
+        self.send_hex = tk.BooleanVar(value=False)
+        self.newline_var = tk.BooleanVar(value=True)
+        self._autoscroll = tk.BooleanVar(value=True)
+        self._timestamp = tk.BooleanVar(value=True)
+        self.timer_var = tk.BooleanVar(value=False)
+        self.count_var = tk.StringVar(value="Rx 0 B · Tx 0 B")
+
+        self.columnconfigure(1, weight=1)
+        self.rowconfigure(0, weight=1)
+        self._build_sidebar()
+        self._build_main()
         self.refresh_ports()
         self.after(40, self._poll)
 
-    # ------------------------------------------------------------ 组件
+    # ------------------------------------------------------------ 左侧参数栏
 
-    def _card(self, parent: tk.Misc, title: str) -> tuple[tk.Canvas, tk.Frame, tk.Frame]:
-        wrap = RoundCard(parent, radius=12)
-        head = tk.Frame(wrap.inner, bg=theme.CARD)
-        head.pack(fill="x", padx=16, pady=(10, 0))
+    def _field_row(self, parent: tk.Misc, text: str) -> tk.Frame:
+        """紧凑一行：标签在左、控件在右（侧栏矮一点，日志展开时也放得下）。"""
+        row = tk.Frame(parent, bg=theme.CARD)
+        row.pack(fill="x", pady=(5, 0))
+        tk.Label(row, text=text, bg=theme.CARD, fg=theme.MUTED, width=6, anchor="w",
+                 font=self.fonts["small"]).pack(side="left")
+        return row
+
+    def _build_sidebar(self) -> None:
+        self.columnconfigure(0, minsize=int(round(252 * self._k)))
+        card = RoundCard(self, radius=12)
+        card.grid(row=0, column=0, sticky="nsew", padx=(16, 8), pady=10)
+        # 页面被日志挤矮时（或窗口拉小），侧栏能滚，不会被裁掉
+        scroll = ScrollArea(card.inner, bg=theme.CARD)
+        scroll.pack(fill="both", expand=True)
+        body = tk.Frame(scroll.inner, bg=theme.CARD)
+        body.pack(fill="both", expand=True, padx=10, pady=10)
+
+        head = tk.Frame(body, bg=theme.CARD)
+        head.pack(fill="x")
         tk.Frame(head, bg=theme.ACCENT, width=3, height=15).pack(side="left", padx=(0, 8))
-        tk.Label(head, text=title, bg=theme.CARD, fg=theme.TEXT,
+        tk.Label(head, text="串口连接", bg=theme.CARD, fg=theme.TEXT,
                  font=(self.fonts["family"], 10, "bold")).pack(side="left")
-        body = tk.Frame(wrap.inner, bg=theme.CARD)
-        body.pack(fill="both", expand=True, padx=16, pady=(10, 10))
-        return wrap, head, body
 
-    def _build_conn(self) -> None:
-        f = self.fonts["family"]
-        wrap, _, body = self._card(self, "串口连接")
-        wrap.grid(row=0, column=0, sticky="ew", padx=18, pady=(12, 0))
+        row = self._field_row(body, "串口")
+        self.port_box = ttk.Combobox(row, textvariable=self.port_var, state="readonly",
+                                     width=9)
+        self.port_box.pack(side="left", fill="x", expand=True)
+        RoundButton(row, text="刷新", style="Mini.TButton", width=4,
+                    command=self.refresh_ports).pack(side="left", padx=(6, 0))
 
-        g = tk.Frame(body, bg=theme.CARD)
-        g.pack(fill="x")
+        row = self._field_row(body, "波特率")
+        ttk.Combobox(row, textvariable=self.baud_var, values=sp.BAUD_RATES,
+                     width=9).pack(side="left", fill="x", expand=True)
 
-        def field(label: str, col: int) -> None:
-            tk.Label(g, text=label, bg=theme.CARD, fg=theme.MUTED,
-                     font=self.fonts["small"]).grid(row=0, column=col, sticky="w",
-                                                    padx=(0, 6), pady=(0, 3))
+        # 数据位 / 校验位 / 停止位 合成一行，侧栏矮一点，日志展开时也放得下
+        bits = tk.Frame(body, bg=theme.CARD)
+        bits.pack(fill="x", pady=(5, 0))
+        for idx, (text, var, values, weight) in enumerate((
+                ("数据位", self.databits_var, sp.DATA_BITS, 26),
+                ("校验位", self.parity_var, list(sp.PARITIES), 40),
+                ("停止位", self.stopbits_var, sp.STOP_BITS, 24))):
+            bits.columnconfigure(idx, weight=weight)
+            col = tk.Frame(bits, bg=theme.CARD)
+            col.grid(row=0, column=idx, sticky="ew", padx=(0 if idx == 0 else 6, 0))
+            tk.Label(col, text=text, bg=theme.CARD, fg=theme.MUTED, anchor="w",
+                     font=self.fonts["small"]).pack(fill="x")
+            ttk.Combobox(col, textvariable=var, values=values, state="readonly",
+                         width=5).pack(fill="x", pady=(2, 0))
 
-        field("串口", 0)
-        field("波特率", 2)
-        field("数据位", 4)
-        field("停止位", 5)
-        field("校验位", 6)
+        self.btn_open = RoundButton(body, text="打开串口", style="Primary.TButton",
+                                    command=self.toggle_port)
+        self.btn_open.pack(fill="x", pady=(9, 4))
 
-        self.port_var = tk.StringVar()
-        self.port_box = ttk.Combobox(g, textvariable=self.port_var, state="readonly", width=12)
-        self.port_box.grid(row=1, column=0, sticky="ew", padx=(0, 6))
-        RoundButton(g, text="刷新", style="Secondary.TButton", width=6,
-                   command=self.refresh_ports).grid(row=1, column=1, padx=(0, 14))
+        self.state_label = tk.Label(body, textvariable=self.state_var, bg=theme.CARD,
+                                    fg=theme.MUTED, font=self.fonts["small"],
+                                    anchor="w", justify="left", wraplength=196)
+        self.state_label.pack(fill="x")
 
-        self.baud_var = tk.StringVar(value="115200")
-        ttk.Combobox(g, textvariable=self.baud_var, values=sp.BAUD_RATES,
-                     width=9).grid(row=1, column=2, sticky="ew", padx=(0, 12))
+        tk.Frame(body, bg=theme.BORDER, height=1).pack(fill="x", pady=(8, 0))
 
-        self.databits_var = tk.StringVar(value="8")
-        ttk.Combobox(g, textvariable=self.databits_var, values=sp.DATA_BITS,
-                     state="readonly", width=4).grid(row=1, column=4, sticky="w",
-                                                     padx=(0, 12))
-        self.stopbits_var = tk.StringVar(value="1")
-        ttk.Combobox(g, textvariable=self.stopbits_var, values=sp.STOP_BITS,
-                     state="readonly", width=4).grid(row=1, column=5, sticky="w",
-                                                     padx=(0, 12))
-        self.parity_var = tk.StringVar(value="无校验")
-        ttk.Combobox(g, textvariable=self.parity_var, values=list(sp.PARITIES),
-                     state="readonly", width=9).grid(row=1, column=6, sticky="w",
-                                                     padx=(0, 14))
+        # ---- 流控与控制线（原来顶部那一排，收进侧栏）
+        row = self._field_row(body, "流控")
+        ttk.Combobox(row, textvariable=self.flow_var, values=list(sp.FLOW_MODES),
+                     state="readonly", width=9).pack(side="left", fill="x", expand=True)
 
-        self.btn_open = RoundButton(g, text="打开串口", style="Primary.TButton",
-                                   command=self.toggle_port)
-        self.btn_open.grid(row=1, column=7, padx=(0, 14))
-
-        self.state_var = tk.StringVar(value="未连接")
-        self.state_label = tk.Label(g, textvariable=self.state_var, bg=theme.CARD,
-                                    fg=theme.MUTED, font=(f, 9), anchor="w")
-        self.state_label.grid(row=1, column=8, sticky="w")
-        g.columnconfigure(8, weight=1)
-
-        ctrl = tk.Frame(body, bg=theme.CARD)
-        ctrl.pack(fill="x", pady=(12, 0))
-        for col in range(4):
-            ctrl.columnconfigure(col, weight=1, uniform="serialctrl")
-
-        flow = tk.Frame(ctrl, bg=theme.CARD)
-        flow.grid(row=0, column=0, sticky="w")
-        tk.Label(flow, text="流控", bg=theme.CARD, fg=theme.MUTED,
-                 font=self.fonts["small"]).pack(side="left", padx=(0, 8))
-        self.flow_var = tk.StringVar(value="无")
-        ttk.Combobox(flow, textvariable=self.flow_var, values=list(sp.FLOW_MODES),
-                     state="readonly", width=9).pack(side="left")
-
-        lines = tk.Frame(ctrl, bg=theme.CARD)
-        lines.grid(row=0, column=1, sticky="w")
-        tk.Label(lines, text="控制线", bg=theme.CARD, fg=theme.MUTED,
-                 font=self.fonts["small"]).pack(side="left", padx=(0, 8))
+        row = self._field_row(body, "控制线")
         self.dtr_var = tk.BooleanVar(value=True)
         self.rts_var = tk.BooleanVar(value=True)
-        self.dtr_check = FlatCheck(lines, "DTR", self.dtr_var, font=self.fonts["small"],
-                                   command=self._apply_control_lines)
-        self.dtr_check.pack(side="left")
-        self.rts_check = FlatCheck(lines, "RTS", self.rts_var, font=self.fonts["small"],
-                                   command=self._apply_control_lines)
-        self.rts_check.pack(side="left", padx=(12, 0))
+        self.dtr_check = FlatCheck(row, "DTR", self.dtr_var, font=self.fonts["small"],
+                                   bg=theme.CARD, command=self._apply_control_lines)
+        self.dtr_check.pack(side="left", padx=(0, 12))
+        self.rts_check = FlatCheck(row, "RTS", self.rts_var, font=self.fonts["small"],
+                                   bg=theme.CARD, command=self._apply_control_lines)
+        self.rts_check.pack(side="left")
 
-        RoundButton(ctrl, text="一键复位", style="Secondary.TButton",
-                   command=self._pulse_reset).grid(row=0, column=2, sticky="e", padx=(0, 12))
+        row = self._field_row(body, "复位")
+        ttk.Combobox(row, textvariable=self.reset_mode_var, values=list(sp.RESET_MODES),
+                     state="readonly", width=8).pack(side="left", fill="x", expand=True)
+        RoundButton(row, text="复位", style="Secondary.TButton", width=4,
+                    command=self._pulse_reset).pack(side="left", padx=(6, 0))
 
-        mode = tk.Frame(ctrl, bg=theme.CARD)
-        mode.grid(row=0, column=3, sticky="w")
-        tk.Label(mode, text="方式", bg=theme.CARD, fg=theme.MUTED,
-                 font=self.fonts["small"]).pack(side="left", padx=(0, 8))
-        self.reset_mode_var = tk.StringVar(value="DTR 脉冲")
-        ttk.Combobox(mode, textvariable=self.reset_mode_var,
-                     values=list(sp.RESET_MODES), state="readonly",
-                     width=13).pack(side="left")
+    # ------------------------------------------------------------ 右侧
 
-    def _build_body(self) -> None:
-        body = tk.Frame(self, bg=theme.BG)
-        body.grid(row=1, column=0, sticky="nsew", padx=18, pady=12)
-        body.columnconfigure(0, weight=3, minsize=520)
-        body.columnconfigure(1, weight=2, minsize=360)
-        body.rowconfigure(0, weight=1)
+    def _build_main(self) -> None:
+        main = tk.Frame(self, bg=theme.BG)
+        main.grid(row=0, column=1, sticky="nsew", padx=(8, 16), pady=16)
+        main.columnconfigure(0, weight=1)
+        main.rowconfigure(0, weight=1)
+        self._build_chat(main)
+        self._build_bar(main)
+        self._build_input(main)
 
-        self._build_recv(body)
-        self._build_send(body)
-        self._sync_expand()
-
-    def _build_recv(self, parent: tk.Frame) -> None:
-        f = self.fonts["family"]
-        wrap, head, body = self._card(parent, "接收区")
-        wrap.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        self._recv_wrap = wrap
+    def _build_chat(self, parent: tk.Frame) -> None:
+        card = RoundCard(parent, radius=12)
+        card.grid(row=0, column=0, sticky="nsew")
+        body = tk.Frame(card.inner, bg=theme.CARD)
+        body.pack(fill="both", expand=True, padx=10, pady=10)
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
 
-        self.recv_hex = tk.BooleanVar(value=False)
-        FlatRadio(head, "文本", self.recv_hex, False, font=self.fonts["body"],
-                  width=4, command=self._refresh_recv_mode).pack(side="left", padx=(12, 0))
-        FlatRadio(head, "HEX", self.recv_hex, True, font=self.fonts["body"],
-                  width=4, command=self._refresh_recv_mode).pack(side="left", padx=(6, 0))
+        self.chat = tk.Canvas(body, bg=theme.CARD, highlightthickness=0, bd=0,
+                              width=200, height=1)
+        self.chat.grid(row=0, column=0, sticky="nsew")
+        sb = ttk.Scrollbar(body, orient="vertical", command=self.chat.yview)
+        sb.grid(row=0, column=1, sticky="ns", padx=(6, 0))
+        self.chat.configure(yscrollcommand=sb.set)
+        self.chat.bind("<Configure>", self._on_chat_resize)
+        self.chat.bind("<MouseWheel>", self._on_wheel)
+        self.chat.bind("<Button-4>", lambda _e: self.chat.yview_scroll(-3, "units"))
+        self.chat.bind("<Button-5>", lambda _e: self.chat.yview_scroll(3, "units"))
 
-        self.recv_expand_btn = IconButton(head, command=self._toggle_expand_recv)
-        self.recv_expand_btn.pack(side="right")
-        self.count_var = tk.StringVar(value="接收 0 · 发送 0")
-        tk.Label(head, textvariable=self.count_var, bg=theme.CARD, fg=theme.MUTED,
-                 font=(self.fonts["family"], 9)).pack(side="right", padx=(0, 8))
+    def _build_bar(self, parent: tk.Frame) -> None:
+        bar = tk.Frame(parent, bg=theme.BG)
+        bar.grid(row=1, column=0, sticky="ew", pady=(8, 6))
 
-        text_wrap = tk.Frame(body, bg=theme.CARD)
-        text_wrap.grid(row=0, column=0, sticky="nsew", pady=(0, 4))
-        text_wrap.rowconfigure(0, weight=1)
-        text_wrap.columnconfigure(0, weight=1)
+        tk.Label(bar, text="接收", bg=theme.BG, fg=theme.MUTED,
+                 font=self.fonts["small"]).pack(side="left", padx=(2, 6))
+        FlatRadio(bar, "文本", self.recv_hex, False, font=self.fonts["small"], width=4,
+                  bg=theme.BG, command=self._refresh_recv_mode).pack(side="left")
+        FlatRadio(bar, "HEX", self.recv_hex, True, font=self.fonts["small"], width=4,
+                  bg=theme.BG, command=self._refresh_recv_mode).pack(side="left", padx=(4, 0))
 
-        self.recv_text = tk.Text(text_wrap, wrap="char", width=20, height=8,
-                                 bg="#fbfcfe", fg=theme.TEXT,
+        self.count_label = tk.Label(bar, textvariable=self.count_var, bg=theme.BG,
+                                    fg=theme.MUTED, font=self.fonts["small"])
+        self.count_label.pack(side="left", padx=(12, 0))
+
+        RoundButton(bar, text="保存", style="Mini.TButton",
+                    command=self._save_recv).pack(side="right")
+        RoundButton(bar, text="复制", style="Mini.TButton",
+                    command=self._copy_recv).pack(side="right", padx=(6, 0))
+        RoundButton(bar, text="清空", style="Mini.TButton",
+                    command=self._clear_recv).pack(side="right", padx=(6, 0))
+        FlatCheck(bar, "时间戳", self._timestamp, font=self.fonts["small"],
+                  bg=theme.BG).pack(side="right", padx=(10, 10))
+        FlatCheck(bar, "自动滚动", self._autoscroll, font=self.fonts["small"],
+                  bg=theme.BG).pack(side="right")
+        bar.bind("<Configure>", self._fit_bar)
+
+    def _fit_input(self, event) -> None:
+        """窄窗口先把「次数」整组收起，保证发送按钮和 CRLF 不被挤掉。"""
+        narrow = event.width < 620
+        shown = bool(self.times_box.winfo_manager())
+        if narrow and shown:
+            self.times_box.pack_forget()
+        elif not narrow and not shown:
+            self.times_box.pack(side="left")
+
+    def _fit_bar(self, event) -> None:
+        """窄窗口先收起 Rx/Tx 计数，保证「自动滚动 / 时间戳」不被挤出。"""
+        narrow = event.width < 760
+        shown = bool(self.count_label.winfo_manager())
+        if narrow and shown:
+            self.count_label.pack_forget()
+        elif not narrow and not shown:
+            self.count_label.pack(side="left", padx=(12, 0))
+
+    def _build_input(self, parent: tk.Frame) -> None:
+        card = RoundCard(parent, radius=12)
+        card.grid(row=2, column=0, sticky="ew")
+        body = tk.Frame(card.inner, bg=theme.CARD)
+        body.pack(fill="x", padx=12, pady=10)
+
+        head = tk.Frame(body, bg=theme.CARD)
+        head.pack(fill="x")
+        tk.Frame(head, bg=theme.ACCENT, width=3, height=15).pack(side="left", padx=(0, 8))
+        tk.Label(head, text="发送", bg=theme.CARD, fg=theme.TEXT,
+                 font=(self.fonts["family"], 10, "bold")).pack(side="left")
+        FlatRadio(head, "文本", self.send_hex, False, font=self.fonts["small"], width=4,
+                  command=self._refresh_send_mode).pack(side="left", padx=(10, 0))
+        FlatRadio(head, "HEX", self.send_hex, True, font=self.fonts["small"], width=4,
+                  command=self._refresh_send_mode).pack(side="left", padx=(4, 0))
+        tk.Label(head, text="Enter 发送 · Shift+Enter 换行", bg=theme.CARD,
+                 fg=theme.MUTED, font=(self.fonts["family"], 8)).pack(side="right")
+        RoundButton(head, text="清空", style="Mini.TButton", width=4,
+                    command=self._clear_send).pack(side="right", padx=(0, 10))
+
+        wrap = tk.Frame(body, bg="#fbfcfe", highlightbackground=theme.BORDER,
+                        highlightthickness=1)
+        wrap.pack(fill="x", pady=(8, 0))
+        self.send_text = tk.Text(wrap, height=2, wrap="word", bg="#fbfcfe", fg=theme.TEXT,
                                  font=self.fonts["log"], relief="flat", padx=10, pady=8,
-                                 state="disabled", insertbackground=theme.TEXT,
-                                 spacing1=1, spacing3=1)
-        self.recv_text.grid(row=0, column=0, sticky="nsew")
-        sb = ttk.Scrollbar(text_wrap, orient="vertical", command=self.recv_text.yview)
-        sb.grid(row=0, column=1, sticky="ns")
-        self.recv_text.configure(yscrollcommand=sb.set)
+                                 insertbackground=theme.TEXT, spacing1=1, spacing3=1)
+        self.send_text.pack(fill="x")
+        self.send_text.bind("<Return>", self._on_send_key)
+        self.send_text.bind("<KP_Enter>", self._on_send_key)
 
         foot = tk.Frame(body, bg=theme.CARD)
-        foot.grid(row=1, column=0, sticky="ew", pady=(6, 0))
-        RoundButton(foot, text="复制", style="Mini.TButton", width=4,
-                   command=self._copy_recv).pack(side="right")
-        RoundButton(foot, text="保存", style="Mini.TButton", width=4,
-                   command=self._save_recv).pack(side="right", padx=(6, 0))
-        RoundButton(foot, text="清空", style="Mini.TButton", width=4,
-                   command=self._clear_recv).pack(side="right", padx=(6, 0))
-        FlatCheck(foot, "自动滚动", self._autoscroll, font=self.fonts["small"]).pack(side="left")
-        FlatCheck(foot, "时间戳", self._timestamp, font=self.fonts["small"]).pack(
-            side="left", padx=(10, 0))
-        self._show_placeholder("未连接 · 选择串口后点「打开串口」")
-
-    def _build_send(self, parent: tk.Frame) -> None:
-        f = self.fonts["family"]
-        wrap, head, body = self._card(parent, "发送区")
-        wrap.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-        self._send_wrap = wrap
-        body.rowconfigure(0, weight=1)
-        body.columnconfigure(0, weight=1)
-
-        self.send_hex = tk.BooleanVar(value=False)
-        FlatRadio(head, "文本", self.send_hex, False, font=self.fonts["body"],
-                  width=4).pack(side="left", padx=(12, 0))
-        FlatRadio(head, "HEX", self.send_hex, True, font=self.fonts["body"],
-                  width=4).pack(side="left", padx=(6, 0))
-        self.send_expand_btn = IconButton(head, command=self._toggle_expand_send)
-        self.send_expand_btn.pack(side="right")
-        RoundButton(head, text="清空", style="Mini.TButton", width=4,
-                   command=self._clear_send).pack(side="right", padx=(0, 8))
-
-        text_wrap = tk.Frame(body, bg=theme.CARD)
-        text_wrap.grid(row=0, column=0, sticky="nsew", pady=(0, 4))
-        text_wrap.rowconfigure(0, weight=1)
-        text_wrap.columnconfigure(0, weight=1)
-
-        self.send_text = tk.Text(text_wrap, width=20, height=6, wrap="char", bg="#fbfcfe",
-                                 fg=theme.TEXT, font=self.fonts["log"], relief="flat",
-                                 padx=10, pady=8, insertbackground=theme.TEXT,
-                                 spacing1=1, spacing3=1)
-        self.send_text.grid(row=0, column=0, sticky="nsew")
-        sb = ttk.Scrollbar(text_wrap, orient="vertical", command=self.send_text.yview)
-        sb.grid(row=0, column=1, sticky="ns")
-        self.send_text.configure(yscrollcommand=sb.set)
-
-        row = tk.Frame(body, bg=theme.CARD)
-        row.grid(row=1, column=0, sticky="ew", pady=(0, 4))
-        RoundButton(row, text="发送", style="Primary.TButton",
-                   command=self.send_once).pack(side="left")
-        self.newline_var = tk.BooleanVar(value=False)
-        FlatCheck(row, "追加回车换行 CRLF", self.newline_var,
-                  font=self.fonts["small"]).pack(side="left", padx=(10, 0))
-
-        row2 = tk.Frame(body, bg=theme.CARD)
-        row2.grid(row=2, column=0, sticky="ew")
-        self.timer_var = tk.BooleanVar(value=False)
-        self.timer_chk = FlatCheck(row2, "定时发送  间隔(ms)", self.timer_var,
+        foot.pack(fill="x", pady=(8, 0))
+        RoundButton(foot, text="发送", style="Primary.TButton", width=6,
+                    command=self.send_once).pack(side="right")
+        self.times_box = tk.Frame(foot, bg=theme.CARD)
+        self.timer_chk = FlatCheck(foot, "自动发送  间隔(ms)", self.timer_var,
                                    font=self.fonts["small"], command=self._toggle_timer)
         self.timer_chk.pack(side="left")
         self.interval_var = tk.StringVar(value="1000")
-        ttk.Entry(row2, textvariable=self.interval_var, width=7).pack(side="left", padx=(6, 12))
-        tk.Label(row2, text="次数", bg=theme.CARD, fg=theme.MUTED,
+        ttk.Entry(foot, textvariable=self.interval_var, width=6).pack(side="left", padx=(6, 10))
+        self.times_box.pack(side="left")
+        tk.Label(self.times_box, text="次数", bg=theme.CARD, fg=theme.MUTED,
                  font=self.fonts["small"]).pack(side="left")
         self.times_var = tk.StringVar(value="0")
-        ttk.Entry(row2, textvariable=self.times_var, width=4).pack(side="left", padx=(6, 0))
-        tk.Label(row2, text="0=不限", bg=theme.CARD, fg=theme.MUTED,
-                 font=(f, 8)).pack(side="left", padx=(4, 0))
+        ttk.Entry(self.times_box, textvariable=self.times_var, width=4).pack(side="left", padx=(6, 0))
+        tk.Label(self.times_box, text="0=不限", bg=theme.CARD, fg=theme.MUTED,
+                 font=(self.fonts["family"], 8)).pack(side="left", padx=(4, 0))
+        FlatCheck(foot, "末尾加 CRLF", self.newline_var,
+                  font=self.fonts["small"]).pack(side="left", padx=(14, 0))
+        foot.bind("<Configure>", self._fit_input)
 
-    # ------------------------------------------------------------ 展开 / 收起
+    # ------------------------------------------------------------ 消息气泡
 
-    def _toggle_expand_recv(self) -> None:
-        self._expanded = None if self._expanded == "recv" else "recv"
-        self._sync_expand()
+    def _msg_font(self, mono: bool) -> tuple[str, int]:
+        return self.fonts["log"] if mono else self.fonts["body"]
 
-    def _toggle_expand_send(self) -> None:
-        self._expanded = None if self._expanded == "send" else "send"
-        self._sync_expand()
+    def _margins(self) -> tuple[int, int]:
+        return int(round(14 * self._k)), int(round(10 * self._k))
 
-    def _sync_expand(self) -> None:
-        recv, send = self._recv_wrap, self._send_wrap
-        if recv is None or send is None:
+    def _stamp(self) -> str:
+        now = datetime.now()
+        return now.strftime("%H:%M:%S.") + f"{now.microsecond // 1000:03d}"
+
+    def _chat_width(self) -> int:
+        w = self.chat.winfo_width()
+        return w if w > 50 else max(self.winfo_width() - int(260 * self._k), 320)
+
+    def _add_message(self, kind: str, text: str, mono: bool = False) -> None:
+        text = text.rstrip("\r\n")
+        if not text.strip():
             return
-        # grid_remove 保留原有配置，恢复时重新 grid 即可
-        recv.grid_remove()
-        send.grid_remove()
-        if self._expanded == "recv":
-            recv.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=(0, 0))
-            self.recv_expand_btn.set_expanded(True)
-            self.send_expand_btn.set_expanded(False)
-        elif self._expanded == "send":
-            send.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=(0, 0))
-            self.send_expand_btn.set_expanded(True)
-            self.recv_expand_btn.set_expanded(False)
+        if len(text) > self.MAX_TEXT:
+            text = text[: self.MAX_TEXT - 1] + "…"
+        self._placeholder = ""
+        self.chat.delete("placeholder")
+        if not self._messages:
+            self._y = int(round(10 * self._k))
+        msg = {"id": self._seq, "kind": kind, "text": text,
+               "stamp": self._stamp(), "mono": mono}
+        self._seq += 1
+        self._messages.append(msg)
+        if len(self._messages) > self.MAX_MESSAGES:
+            self._messages = self._messages[-self.MAX_MESSAGES:]
+            self._render_all()
+            return
+        self._draw_message(msg)
+        self._update_scrollregion()
+        if self._autoscroll.get():
+            self.chat.yview_moveto(1.0)
+
+    def _draw_message(self, msg: dict) -> None:
+        w = self._chat_width()
+        margin, gap = self._margins()
+        pad_x = int(round(12 * self._k))
+        pad_y = int(round(7 * self._k))
+        max_text = max(140, int(w * 0.72) - 2 * pad_x)
+        rx = msg["kind"] == "rx"
+        tag = f"m{msg['id']}"
+        fg = theme.TEXT
+        fill = "#f4f7fc" if rx else theme.ACCENT_SOFT
+        border = theme.BORDER if rx else "#d3e2fd"
+
+        if self._timestamp.get():
+            hx = margin if rx else w - margin
+            self.chat.create_text(hx, self._y, text=("Rx  " if rx else "Tx  ") + msg["stamp"],
+                                  anchor="nw" if rx else "ne", fill=theme.MUTED,
+                                  font=(self.fonts["family"], 8), tags=(tag,))
+            self._y += int(round(18 * self._k))
+
+        item = self.chat.create_text(0, 0, text=msg["text"], anchor="nw", width=max_text,
+                                     font=self._msg_font(msg["mono"]), fill=fg,
+                                     tags=(tag + "t",))
+        bbox = self.chat.bbox(item) or (0, 0, max_text, 20)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        bw, bh = tw + 2 * pad_x, th + 2 * pad_y
+        x0 = margin if rx else max(margin, w - margin - bw)
+        y0 = self._y
+        draw_round_rect(self.chat, x0, y0, x0 + bw, y0 + bh, int(round(10 * self._k)),
+                        fill, border, 1, tags=(tag + "r",))
+        self.chat.coords(item, x0 + pad_x, y0 + pad_y)
+        self.chat.tag_lower(tag + "r", item)
+        self._y = y0 + bh + gap
+
+    def _render_all(self) -> None:
+        self._render_job = None
+        self.chat.delete("all")
+        self._y = int(round(10 * self._k))
+        if not self._messages:
+            self._draw_placeholder()
         else:
-            recv.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-            send.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
-            self.recv_expand_btn.set_expanded(False)
-            self.send_expand_btn.set_expanded(False)
+            for msg in self._messages:
+                self._draw_message(msg)
+        self._update_scrollregion()
+        if self._autoscroll.get():
+            self.chat.yview_moveto(1.0)
+
+    def _draw_placeholder(self) -> None:
+        w = self.chat.winfo_width()
+        h = self.chat.winfo_height()
+        if w <= 50 or h <= 50:
+            return
+        self.chat.create_text(w / 2, max(h * 0.42, 40), text=self._placeholder,
+                              anchor="center", fill=theme.MUTED, width=max(200, w - 80),
+                              justify="center", font=self.fonts["body"],
+                              tags=("placeholder",))
+
+    def _update_scrollregion(self) -> None:
+        w = self._chat_width()
+        h = self.chat.winfo_height()
+        self.chat.configure(scrollregion=(0, 0, w, max(self._y + 10, h)))
+
+    def _on_chat_resize(self, event) -> None:
+        if abs(event.width - self._chat_w) < 4:
+            # 只是高度变了：文字换行不用重排，但占位说明要重新居中
+            if not self._messages:
+                self.chat.delete("placeholder")
+                self._draw_placeholder()
+            self._update_scrollregion()
+            return
+        self._chat_w = event.width
+        if self._render_job is None:
+            self._render_job = self.after_idle(self._render_all)
+
+    def _on_wheel(self, event) -> None:
+        self.chat.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+    def _show_placeholder(self, text: str) -> None:
+        """空对话时给一句说明，已有消息就不打扰。"""
+        self._placeholder = text
+        if not self._messages:
+            self._render_all()
 
     # ------------------------------------------------------------ 串口动作
 
@@ -303,7 +416,6 @@ class SerialPanel(tk.Frame):
         if old != values:
             self.port_box.configure(values=values)
         self._port_map = {dev: desc for dev, desc in ports}
-        # 串口打开期间不要改选中项：扫描抖动时会把用户正在用的口换掉
         if not self.link.is_open:
             current = self.port_var.get()
             if values and current not in values:
@@ -338,7 +450,7 @@ class SerialPanel(tk.Frame):
             return
 
         self._decoder.reset()
-        self._pending.clear()
+        self._rx_buf = ""
         self._open_port = port
         self.link.set_dtr(self.dtr_var.get())
         # RTS/CTS 由驱动接管 RTS，手动开关会让两边互相覆盖
@@ -346,9 +458,9 @@ class SerialPanel(tk.Frame):
         self.rts_check.set_enabled(not hardware_flow)
         if not hardware_flow:
             self.link.set_rts(self.rts_var.get())
-        desc = getattr(self, "_port_map", {}).get(port, "")
-        self.btn_open.configure(text="关闭串口", style="Danger.TButton")
-        self._set_state(f"已连接 {port} @ {baud} · {desc}", theme.GREEN)
+        desc = self._port_map.get(port, "")
+        self.btn_open.configure(text="断开", style="DangerSolid.TButton")
+        self._set_state(f"已连接 {port} @ {baud}", theme.GREEN)
         self._show_placeholder(f"已连接 {port}，等待数据…")
         self.log("ok", f"串口已打开：{port} @ {baud} · 流控 {self.flow_var.get()}")
         if hardware_flow:
@@ -356,7 +468,7 @@ class SerialPanel(tk.Frame):
 
     def _close_link(self, state: str, placeholder: str) -> None:
         self.link.close()
-        self._flush_recv()
+        self._flush_partial()
         self._open_port = ""
         self.rts_check.set_enabled(True)
         self.btn_open.configure(text="打开串口", style="Primary.TButton")
@@ -407,6 +519,12 @@ class SerialPanel(tk.Frame):
 
         self.after(120, release)
 
+    # ------------------------------------------------------------ 发送
+
+    def _on_send_key(self, _event=None) -> str:
+        self.send_once()
+        return "break"
+
     def send_once(self) -> None:
         payload = self._build_payload()
         if payload is None:
@@ -416,14 +534,22 @@ class SerialPanel(tk.Frame):
             return
         try:
             self.link.write(payload)
-            self.log("info", f"发送 {len(payload)} 字节：" + self._preview(payload))
-            self._update_counts()
         except Exception as exc:
             self.log("err", f"发送失败：{exc}")
             messagebox.showerror("发送失败", str(exc))
+            return
+        self.log("info", f"发送 {len(payload)} 字节：" + self._preview(payload))
+        if self.send_hex.get():
+            shown = sp.format_hex(payload)
+        else:
+            shown = payload.decode("utf-8", errors="replace").rstrip("\r\n")
+        self._add_message("tx", shown, mono=self.send_hex.get())
+        self._update_counts()
 
     def _build_payload(self) -> bytes | None:
         raw = self.send_text.get("1.0", "end-1c")
+        if not raw.strip():
+            return None
         if self.send_hex.get():
             try:
                 return sp.parse_hex(raw)
@@ -431,7 +557,8 @@ class SerialPanel(tk.Frame):
                 messagebox.showwarning("HEX 格式错误", str(exc))
                 return None
         data = raw.encode("utf-8")
-        if self.newline_var.get():
+        # 默认换行：只在末尾确实没有换行符时补，避免 Ctrl+Enter 之类重复加
+        if self.newline_var.get() and not data.endswith((b"\n", b"\r")):
             data += b"\r\n"
         return data
 
@@ -441,6 +568,9 @@ class SerialPanel(tk.Frame):
         else:
             text = data.decode("utf-8", errors="replace").replace("\r", "\\r").replace("\n", "\\n")
         return text if len(text) <= 60 else text[:57] + "…"
+
+    def _refresh_send_mode(self) -> None:
+        self.log("info", "发送格式切换为 " + ("HEX" if self.send_hex.get() else "文本"))
 
     # ------------------------------------------------------------ 定时发送
 
@@ -481,13 +611,13 @@ class SerialPanel(tk.Frame):
             interval = 1000
         self._timer_id = self.after(interval, self._tick)
 
-    # ------------------------------------------------------------ 接收显示
+    # ------------------------------------------------------------ 接收
 
     def _poll(self) -> None:
         try:
             if self.link.is_open:
                 self.link.drain(self._on_rx)
-                self._flush_recv()
+                self._flush_partial()
                 if self.link.error:
                     err = self.link.error
                     self.link.error = ""
@@ -512,102 +642,88 @@ class SerialPanel(tk.Frame):
             self.log("err", f"串口轮询异常：{exc}")
         self.after(60, self._poll)
 
-    MAX_RECV_CHARS = 200_000
-    KEEP_RECV_CHARS = 150_000
-
     def _on_rx(self, chunk: bytes) -> None:
         if self.recv_hex.get():
-            self._pending.append(sp.format_hex(chunk) + " ")
+            self._add_message("rx", sp.format_hex(chunk), mono=True)
             return
         text = self._decoder.feed(chunk)
         if not text:
             return
-        now = time.time()
-        if self._timestamp.get() and now - self._last_rx_time > 0.5:
-            self._pending.append(time.strftime("[%H:%M:%S] ", time.localtime(now)))
-            self._last_rx_time = now
-        self._pending.append(text)
+        self._rx_buf += text
+        self._rx_last = time.time()
+        self._emit_lines()
+        if len(self._rx_buf) > 4000:      # 长时间没有换行的异常数据，别憋着
+            self._flush_partial()
 
-    def _flush_recv(self) -> None:
-        """一次轮询只写一次 Text：高波特率下逐块插入会明显卡顿。"""
-        if not self._pending:
-            return
-        text = "".join(self._pending)
-        self._pending.clear()
-        self.recv_text.configure(state="normal")
-        if self._placeholder_on:
-            self.recv_text.delete("1.0", "end")
-            self._placeholder_on = False
-        self.recv_text.insert("end", text)
-        self._recv_chars += len(text)
-        if self._recv_chars > self.MAX_RECV_CHARS:
-            drop = self._recv_chars - self.KEEP_RECV_CHARS
-            self.recv_text.delete("1.0", f"1.0+{drop}c")
-            self._recv_chars = self.KEEP_RECV_CHARS
-        if self._autoscroll.get():
-            self.recv_text.see("end")
-        self.recv_text.configure(state="disabled")
+    def _emit_lines(self) -> None:
+        """按行出气泡：接收到的每条消息默认一行。"""
+        while True:
+            idx = self._rx_buf.find("\n")
+            if idx < 0:
+                return
+            line = self._rx_buf[:idx].rstrip("\r")
+            self._rx_buf = self._rx_buf[idx + 1:]
+            if line.strip():
+                self._add_message("rx", line)
 
-    def _show_placeholder(self, text: str) -> None:
-        """空接收区给一句占位说明，避免看起来像“坏了”。已有数据时不覆盖。"""
-        if not self._placeholder_on and self.recv_text.get("1.0", "end-1c").strip():
+    def _flush_partial(self) -> None:
+        """没有换行结尾的半行（比如 "R0" 提示符），静默一小会儿就单独成条。"""
+        if not self._rx_buf:
             return
-        self.recv_text.configure(state="normal")
-        self.recv_text.delete("1.0", "end")
-        self.recv_text.tag_configure("placeholder", foreground=theme.MUTED)
-        self.recv_text.insert("1.0", text, "placeholder")
-        self.recv_text.configure(state="disabled")
-        self._placeholder_on = True
+        if time.time() - self._rx_last < self.RX_IDLE_FLUSH:
+            return
+        line = self._rx_buf.rstrip("\r\n")
+        self._rx_buf = ""
+        if line.strip():
+            self._add_message("rx", line)
 
     def _update_counts(self) -> None:
-        self.count_var.set(f"收 {self.link.rx_bytes} · 发 {self.link.tx_bytes} 字节")
+        self.count_var.set(f"Rx {self.link.rx_bytes} B · Tx {self.link.tx_bytes} B")
 
     def _refresh_recv_mode(self) -> None:
-        self._flush_recv()
+        self._flush_partial()
+        self._rx_buf = ""
         self._decoder.reset()
         self.log("info", "接收显示切换为 " + ("HEX" if self.recv_hex.get() else "文本")
                  + "（仅影响后续数据）")
 
     def _clear_recv(self) -> None:
-        self._pending.clear()
-        self._recv_chars = 0
-        self.recv_text.configure(state="normal")
-        self.recv_text.delete("1.0", "end")
-        self.recv_text.configure(state="disabled")
-        self._placeholder_on = False
-        self._show_placeholder("已清空 · "
-                               + ("已连接，等待数据…" if self.link.is_open else "未连接"))
+        self._messages.clear()
+        self._rx_buf = ""
+        self._placeholder = "已清空 · " + ("已连接，等待数据…" if self.link.is_open else "未连接")
+        self._render_all()
 
     def _clear_send(self) -> None:
         self.send_text.delete("1.0", "end")
 
+    # ------------------------------------------------------------ 复制 / 保存
+
+    def _messages_text(self) -> str:
+        return "\n".join(f"[{m['stamp']}] {'Rx' if m['kind'] == 'rx' else 'Tx'}  {m['text']}"
+                         for m in self._messages)
+
     def _copy_recv(self) -> None:
-        if self._placeholder_on:
-            return
-        content = self.recv_text.get("1.0", "end-1c")
+        content = self._messages_text()
         if not content:
             return
         self.clipboard_clear()
         self.clipboard_append(content)
-        self.log("ok", f"已复制接收区 {len(content)} 字符")
+        self.log("ok", f"已复制 {len(self._messages)} 条收发记录")
 
     def _save_recv(self) -> None:
-        if self._placeholder_on:
-            messagebox.showinfo("没有内容", "接收区为空")
-            return
-        content = self.recv_text.get("1.0", "end-1c")
+        content = self._messages_text()
         if not content:
-            messagebox.showinfo("没有内容", "接收区为空")
+            messagebox.showinfo("没有内容", "还没有收发记录")
             return
         path = filedialog.asksaveasfilename(
-            title="保存接收数据", defaultextension=".txt",
+            title="保存串口记录", defaultextension=".txt",
             filetypes=[("文本文件", "*.txt"), ("所有文件", "*.*")])
         if not path:
             return
         try:
             with open(path, "w", encoding="utf-8") as fp:
                 fp.write(content)
-            self.log("ok", f"接收数据已保存：{path}")
+            self.log("ok", f"串口记录已保存：{path}")
         except OSError as exc:
             messagebox.showerror("保存失败", str(exc))
 
@@ -636,3 +752,55 @@ class SerialPanel(tk.Frame):
     def shutdown(self) -> None:
         self._stop_timer()
         self.link.close()
+
+
+class ScrollArea(tk.Frame):
+    """竖向滚动容器：内容高于可视区时才出现滚动条。
+
+    侧栏参数项比页面高的时候（日志展开、窗口拉小），靠它保证
+    「控制线 / 复位」这些行仍然能滚到，不会被卡片裁掉。
+    """
+
+    def __init__(self, master: tk.Misc, bg: str = theme.CARD) -> None:
+        super().__init__(master, bg=bg)
+        self._sb_on = False
+        self.canvas = tk.Canvas(self, bg=bg, highlightthickness=0, bd=0,
+                                width=1, height=1)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.sb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.inner = tk.Frame(self.canvas, bg=bg)
+        self._win = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self.canvas.configure(yscrollcommand=self.sb.set)
+
+        self.inner.bind("<Configure>", self._on_inner)
+        self.canvas.bind("<Configure>", self._on_canvas)
+        self.canvas.bind("<Enter>", self._bind_wheel)
+        self.canvas.bind("<Leave>", self._unbind_wheel)
+
+    def _on_inner(self, _event=None) -> None:
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+        self._sync_bar()
+
+    def _on_canvas(self, event) -> None:
+        self.canvas.itemconfigure(self._win, width=event.width)
+        self._sync_bar()
+
+    def _sync_bar(self) -> None:
+        need = self.inner.winfo_reqheight() > self.canvas.winfo_height() + 2
+        if need and not self._sb_on:
+            self.sb.pack(side="right", fill="y")
+            self._sb_on = True
+        elif not need and self._sb_on:
+            self.sb.pack_forget()
+            self._sb_on = False
+            self.canvas.yview_moveto(0)
+
+    def _bind_wheel(self, _event=None) -> None:
+        self.canvas.bind_all("<MouseWheel>", self._wheel)
+
+    def _unbind_wheel(self, _event=None) -> None:
+        self.canvas.unbind_all("<MouseWheel>")
+
+    def _wheel(self, event) -> None:
+        if self._sb_on:
+            self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")

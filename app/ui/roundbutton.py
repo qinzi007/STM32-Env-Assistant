@@ -30,6 +30,10 @@ STYLES: dict[str, dict] = {
         fill="#fff1f2", hover="#ffe4e6", press="#fecdd3",
         fg=theme.RED, border="#fecdd3", off_fill="#fdf5f6", off_fg="#e3a5ab",
         padx=14, pady=6, size=10, bold=False),
+    "DangerSolid.TButton": dict(
+        fill=theme.RED, hover="#b91c1c", press="#991b1b",
+        fg="#ffffff", border="", off_fill="#f0b4b4", off_fg="#fff5f5",
+        padx=18, pady=6, size=10, bold=True),
 }
 
 _FAMILY_CACHE: dict[int, str] = {}

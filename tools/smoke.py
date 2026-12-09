@@ -20,7 +20,8 @@ from app.ui.app import App  # noqa: E402
 from app.ui.roundbutton import RoundButton  # noqa: E402
 from app.core import detect, writers  # noqa: E402
 from tests.test_core import build_fake_openocd, build_fixture  # noqa: E402
-from tests.test_resources import serve  # noqa: E402
+from tests.test_resources import serve
+from tests.test_serial import install_fake_serial  # noqa: E402
 
 
 def main() -> int:
@@ -194,6 +195,75 @@ def main() -> int:
         ports = panel.port_box.cget("values")
         print("  检测到串口:", list(ports))
         ok &= len(ports) >= 0
+
+        # 串口页：假串口跑一遍「默认换行 / 按行拆气泡 / 半行静默成条」
+        install_fake_serial()
+        panel.port_var.set("COM7")
+        panel.baud_var.set("115200")
+        panel.toggle_port()
+        app.update()
+        fake = panel.link._ser
+        fake.written.clear()
+
+        panel.send_text.delete("1.0", "end")
+        panel.send_text.insert("1.0", "AT")
+        panel.send_once()
+        nl_ok = bytes(fake.written) == b"AT\r\n"
+        print(("  PASS  " if nl_ok else "  FAIL  ")
+              + f"发送默认补 CRLF（{bytes(fake.written)!r}）")
+        ok &= nl_ok
+
+        fake.written.clear()
+        panel.send_text.delete("1.0", "end")
+        panel.send_text.insert("1.0", "OK\r\n")
+        panel.send_once()
+        once_ok = bytes(fake.written) == b"OK\r\n"
+        print(("  PASS  " if once_ok else "  FAIL  ")
+              + f"已有换行不重复补（{bytes(fake.written)!r}）")
+        ok &= once_ok
+
+        fake.written.clear()
+        panel.send_text.delete("1.0", "end")
+        panel.send_once()
+        empty_ok = bytes(fake.written) == b""
+        print(("  PASS  " if empty_ok else "  FAIL  ") + "空输入不发送")
+        ok &= empty_ok
+
+        for _ in range(10):          # 先让前面几次发送的回环数据落完，避免串到断言里
+            app.update()
+            time.sleep(0.03)
+        panel._clear_recv()
+        panel._on_rx("第一行\r\n第二行\r\n".encode("utf-8"))
+        app.update()
+        texts = [m["text"] for m in panel._messages]
+        split_ok = texts[:2] == ["第一行", "第二行"] and all(
+            m["kind"] == "rx" for m in panel._messages[:2])
+        print(("  PASS  " if split_ok else "  FAIL  ") + f"接收按行拆气泡（{texts}）")
+        ok &= split_ok
+
+        panel._on_rx(b"R0")
+        time.sleep(0.25)
+        panel._flush_partial()
+        app.update()
+        texts = [m["text"] for m in panel._messages]
+        flush_ok = "R0" in texts
+        print(("  PASS  " if flush_ok else "  FAIL  ") + f"半行静默后单独成条（{texts}）")
+        ok &= flush_ok
+
+        panel.send_text.delete("1.0", "end")
+        panel.send_text.insert("1.0", "PING")
+        panel.send_once()
+        app.update()
+        tx_ok = bool(panel._messages) and panel._messages[-1]["kind"] == "tx"
+        print(("  PASS  " if tx_ok else "  FAIL  ") + "发送后右侧出现 Tx 气泡")
+        ok &= tx_ok
+
+        panel._clear_recv()
+        cleared = not panel._messages
+        print(("  PASS  " if cleared else "  FAIL  ") + "清空对话")
+        ok &= cleared
+        panel.toggle_port()
+        app.update()
 
         # 资源页：已安装插件必须显示"已安装"且按钮禁用
         app.nb.select(4)
