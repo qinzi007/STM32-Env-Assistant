@@ -262,6 +262,36 @@ def main() -> int:
         cleared = not panel._messages
         print(("  PASS  " if cleared else "  FAIL  ") + "清空对话")
         ok &= cleared
+
+        # 格式开关合一：一个开关同时管收发
+        panel.hex_mode.set(True)
+        panel._refresh_format()
+        chip_ok = panel.mode_chip.cget("text") == "HEX"
+        print(("  PASS  " if chip_ok else "  FAIL  ") + "切换 HEX 后输入区提示同步")
+        ok &= chip_ok
+        fake.written.clear()
+        panel.send_text.delete("1.0", "end")
+        panel.send_text.insert("1.0", "41 42")
+        panel.send_once()
+        hex_tx_ok = bytes(fake.written) == b"AB"
+        print(("  PASS  " if hex_tx_ok else "  FAIL  ")
+              + f"HEX 模式发送（{bytes(fake.written)!r}）")
+        ok &= hex_tx_ok
+
+        for _ in range(10):
+            app.update()
+            time.sleep(0.03)
+        panel._clear_recv()
+        panel._on_rx(b"Hi")
+        app.update()
+        hex_rx_ok = bool(panel._messages) and panel._messages[-1]["text"] == "48 69"
+        print(("  PASS  " if hex_rx_ok else "  FAIL  ")
+              + f"HEX 模式接收（{[m['text'] for m in panel._messages]}）")
+        ok &= hex_rx_ok
+        panel.hex_mode.set(False)
+        panel._refresh_format()
+        panel.send_text.delete("1.0", "end")
+
         panel.toggle_port()
         app.update()
 

@@ -58,8 +58,8 @@ class SerialPanel(tk.Frame):
         self.state_var = tk.StringVar(value="未连接")
 
         # ---- 显示与发送选项：换行默认开，符合"发送消息默认换行"
-        self.recv_hex = tk.BooleanVar(value=False)
-        self.send_hex = tk.BooleanVar(value=False)
+        # 收发共用一个格式开关：同一时刻要么文本、要么 HEX，少一个开关少一处歧义
+        self.hex_mode = tk.BooleanVar(value=False)
         self.newline_var = tk.BooleanVar(value=True)
         self._autoscroll = tk.BooleanVar(value=True)
         self._timestamp = tk.BooleanVar(value=True)
@@ -191,12 +191,12 @@ class SerialPanel(tk.Frame):
         bar = tk.Frame(parent, bg=theme.BG)
         bar.grid(row=1, column=0, sticky="ew", pady=(8, 6))
 
-        tk.Label(bar, text="接收", bg=theme.BG, fg=theme.MUTED,
+        tk.Label(bar, text="格式", bg=theme.BG, fg=theme.MUTED,
                  font=self.fonts["small"]).pack(side="left", padx=(2, 6))
-        FlatRadio(bar, "文本", self.recv_hex, False, font=self.fonts["small"], width=4,
-                  bg=theme.BG, command=self._refresh_recv_mode).pack(side="left")
-        FlatRadio(bar, "HEX", self.recv_hex, True, font=self.fonts["small"], width=4,
-                  bg=theme.BG, command=self._refresh_recv_mode).pack(side="left", padx=(4, 0))
+        FlatRadio(bar, "文本", self.hex_mode, False, font=self.fonts["small"], width=4,
+                  bg=theme.BG, command=self._refresh_format).pack(side="left")
+        FlatRadio(bar, "HEX", self.hex_mode, True, font=self.fonts["small"], width=4,
+                  bg=theme.BG, command=self._refresh_format).pack(side="left", padx=(4, 0))
 
         self.count_label = tk.Label(bar, textvariable=self.count_var, bg=theme.BG,
                                     fg=theme.MUTED, font=self.fonts["small"])
@@ -243,10 +243,10 @@ class SerialPanel(tk.Frame):
         tk.Frame(head, bg=theme.ACCENT, width=3, height=15).pack(side="left", padx=(0, 8))
         tk.Label(head, text="发送", bg=theme.CARD, fg=theme.TEXT,
                  font=(self.fonts["family"], 10, "bold")).pack(side="left")
-        FlatRadio(head, "文本", self.send_hex, False, font=self.fonts["small"], width=4,
-                  command=self._refresh_send_mode).pack(side="left", padx=(10, 0))
-        FlatRadio(head, "HEX", self.send_hex, True, font=self.fonts["small"], width=4,
-                  command=self._refresh_send_mode).pack(side="left", padx=(4, 0))
+        # 格式开关在工具条上，这里放个小标签提示当前生效的格式，省得来回看
+        self.mode_chip = tk.Label(head, text="文本", bg=theme.ACCENT_SOFT, fg=theme.ACCENT,
+                                  font=(self.fonts["family"], 8), padx=6)
+        self.mode_chip.pack(side="left", padx=(8, 0))
         tk.Label(head, text="Enter 发送 · Shift+Enter 换行", bg=theme.CARD,
                  fg=theme.MUTED, font=(self.fonts["family"], 8)).pack(side="right")
         RoundButton(head, text="清空", style="Mini.TButton", width=4,
@@ -539,18 +539,18 @@ class SerialPanel(tk.Frame):
             messagebox.showerror("发送失败", str(exc))
             return
         self.log("info", f"发送 {len(payload)} 字节：" + self._preview(payload))
-        if self.send_hex.get():
+        if self.hex_mode.get():
             shown = sp.format_hex(payload)
         else:
             shown = payload.decode("utf-8", errors="replace").rstrip("\r\n")
-        self._add_message("tx", shown, mono=self.send_hex.get())
+        self._add_message("tx", shown, mono=self.hex_mode.get())
         self._update_counts()
 
     def _build_payload(self) -> bytes | None:
         raw = self.send_text.get("1.0", "end-1c")
         if not raw.strip():
             return None
-        if self.send_hex.get():
+        if self.hex_mode.get():
             try:
                 return sp.parse_hex(raw)
             except ValueError as exc:
@@ -563,14 +563,20 @@ class SerialPanel(tk.Frame):
         return data
 
     def _preview(self, data: bytes) -> str:
-        if self.send_hex.get():
+        if self.hex_mode.get():
             text = sp.format_hex(data)
         else:
             text = data.decode("utf-8", errors="replace").replace("\r", "\\r").replace("\n", "\\n")
         return text if len(text) <= 60 else text[:57] + "…"
 
-    def _refresh_send_mode(self) -> None:
-        self.log("info", "发送格式切换为 " + ("HEX" if self.send_hex.get() else "文本"))
+    def _refresh_format(self) -> None:
+        """格式对收发同时生效；切换只影响后续数据，已显示的不动。"""
+        self._flush_partial()
+        self._rx_buf = ""
+        self._decoder.reset()
+        mode = "HEX" if self.hex_mode.get() else "文本"
+        self.mode_chip.configure(text=mode)
+        self.log("info", f"收发格式切换为 {mode}（仅影响后续数据）")
 
     # ------------------------------------------------------------ 定时发送
 
@@ -643,7 +649,7 @@ class SerialPanel(tk.Frame):
         self.after(60, self._poll)
 
     def _on_rx(self, chunk: bytes) -> None:
-        if self.recv_hex.get():
+        if self.hex_mode.get():
             self._add_message("rx", sp.format_hex(chunk), mono=True)
             return
         text = self._decoder.feed(chunk)
@@ -679,13 +685,6 @@ class SerialPanel(tk.Frame):
 
     def _update_counts(self) -> None:
         self.count_var.set(f"Rx {self.link.rx_bytes} B · Tx {self.link.tx_bytes} B")
-
-    def _refresh_recv_mode(self) -> None:
-        self._flush_partial()
-        self._rx_buf = ""
-        self._decoder.reset()
-        self.log("info", "接收显示切换为 " + ("HEX" if self.recv_hex.get() else "文本")
-                 + "（仅影响后续数据）")
 
     def _clear_recv(self) -> None:
         self._messages.clear()
