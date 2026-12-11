@@ -17,6 +17,17 @@ from app.ui.flatradio import FlatRadio
 from app.ui.roundbutton import RoundButton
 from app.ui.roundcard import RoundCard, draw_round_rect, scale_factor
 
+# 微信聊天配色：会话区浅灰、收到白气泡、发出绿气泡
+WX_BG = "#ededed"
+WX_RX_BG = "#ffffff"
+WX_TX_BG = "#95ec69"
+WX_TEXT = "#1a1a1a"
+WX_TIME = "#b2b2b2"
+WX_AV_RX = "#dfe3ea"
+WX_AV_RX_TXT = "#5b6472"
+WX_AV_TX = "#c9f2ad"
+WX_AV_TX_TXT = "#2f6b1e"
+
 
 class SerialPanel(tk.Frame):
     MAX_MESSAGES = 400          # 超过就丢最旧的，避免长时间跑内存涨飞
@@ -46,6 +57,7 @@ class SerialPanel(tk.Frame):
         self._port_map: dict[str, str] = {}
         self._port_tick = 0
         self._port_miss = 0
+        self._info_tick = 0
 
         # ---- 连接参数
         self.port_var = tk.StringVar()
@@ -78,13 +90,14 @@ class SerialPanel(tk.Frame):
     def _field_row(self, parent: tk.Misc, text: str) -> tk.Frame:
         """紧凑一行：标签在左、控件在右（侧栏矮一点，日志展开时也放得下）。"""
         row = tk.Frame(parent, bg=theme.CARD)
-        row.pack(fill="x", pady=(5, 0))
+        row.pack(fill="x", pady=(4, 0))
         tk.Label(row, text=text, bg=theme.CARD, fg=theme.MUTED, width=6, anchor="w",
                  font=self.fonts["small"]).pack(side="left")
         return row
 
     def _build_sidebar(self) -> None:
-        self.columnconfigure(0, minsize=int(round(252 * self._k)))
+        # 250px（1x 设计稿 188）：只放控件，省下的宽度全给消息区
+        self.columnconfigure(0, minsize=int(round(210 * self._k)))
         card = RoundCard(self, radius=12)
         card.grid(row=0, column=0, sticky="nsew", padx=(16, 8), pady=10)
         # 页面被日志挤矮时（或窗口拉小），侧栏能滚，不会被裁掉
@@ -101,7 +114,7 @@ class SerialPanel(tk.Frame):
 
         row = self._field_row(body, "串口")
         self.port_box = ttk.Combobox(row, textvariable=self.port_var, state="readonly",
-                                     width=9)
+                                     width=6)
         self.port_box.pack(side="left", fill="x", expand=True)
         RoundButton(row, text="刷新", style="Mini.TButton", width=4,
                     command=self.refresh_ports).pack(side="left", padx=(6, 0))
@@ -110,52 +123,123 @@ class SerialPanel(tk.Frame):
         ttk.Combobox(row, textvariable=self.baud_var, values=sp.BAUD_RATES,
                      width=9).pack(side="left", fill="x", expand=True)
 
-        # 数据位 / 校验位 / 停止位 合成一行，侧栏矮一点，日志展开时也放得下
-        bits = tk.Frame(body, bg=theme.CARD)
-        bits.pack(fill="x", pady=(5, 0))
-        for idx, (text, var, values, weight) in enumerate((
-                ("数据位", self.databits_var, sp.DATA_BITS, 26),
-                ("校验位", self.parity_var, list(sp.PARITIES), 40),
-                ("停止位", self.stopbits_var, sp.STOP_BITS, 24))):
-            bits.columnconfigure(idx, weight=weight)
-            col = tk.Frame(bits, bg=theme.CARD)
-            col.grid(row=0, column=idx, sticky="ew", padx=(0 if idx == 0 else 6, 0))
-            tk.Label(col, text=text, bg=theme.CARD, fg=theme.MUTED, anchor="w",
-                     font=self.fonts["small"]).pack(fill="x")
-            ttk.Combobox(col, textvariable=var, values=values, state="readonly",
-                         width=5).pack(fill="x", pady=(2, 0))
-
         self.btn_open = RoundButton(body, text="打开串口", style="Primary.TButton",
                                     command=self.toggle_port)
-        self.btn_open.pack(fill="x", pady=(9, 4))
+        self.btn_open.pack(fill="x", pady=(8, 3))
 
         self.state_label = tk.Label(body, textvariable=self.state_var, bg=theme.CARD,
                                     fg=theme.MUTED, font=self.fonts["small"],
-                                    anchor="w", justify="left", wraplength=196)
+                                    anchor="w", justify="left",
+                                    wraplength=int(round(190 * self._k)))
         self.state_label.pack(fill="x")
 
-        tk.Frame(body, bg=theme.BORDER, height=1).pack(fill="x", pady=(8, 0))
+        # ---- 高级设置：位宽 / 流控 / 控制线 / 复位，默认收起
+        self.adv = FoldSection(body, "高级设置", self.fonts,
+                               on_toggle=self._sync_info_visible)
+        self.adv.pack(fill="x", pady=(8, 0))
+        self._build_advanced(self.adv.content)
 
-        # ---- 流控与控制线（原来顶部那一排，收进侧栏）
-        row = self._field_row(body, "流控")
+        # ---- 连接信息：吃掉侧栏剩余高度
+        self._build_info(body)
+
+    def _sync_info_visible(self, expanded: bool) -> None:
+        """展开高级参数时先收起「连接信息」，窄侧栏才装得下所有控件。"""
+        box = getattr(self, "info_box", None)
+        if box is None:
+            return
+        if expanded and box.winfo_manager():
+            box.pack_forget()
+        elif not expanded and not box.winfo_manager():
+            box.pack(fill="both", expand=True, pady=(8, 0))
+
+    def _build_advanced(self, parent: tk.Frame) -> None:
+        # 侧栏只有 250px：位宽三项竖排，横排三个下拉会被裁字
+        for text, var, values in (
+                ("数据位", self.databits_var, sp.DATA_BITS),
+                ("校验位", self.parity_var, list(sp.PARITIES)),
+                ("停止位", self.stopbits_var, sp.STOP_BITS)):
+            row = self._field_row(parent, text)
+            ttk.Combobox(row, textvariable=var, values=values, state="readonly",
+                         width=6).pack(side="left", fill="x", expand=True)
+
+        row = self._field_row(parent, "流控")
         ttk.Combobox(row, textvariable=self.flow_var, values=list(sp.FLOW_MODES),
-                     state="readonly", width=9).pack(side="left", fill="x", expand=True)
+                     state="readonly", width=6).pack(side="left", fill="x", expand=True)
 
-        row = self._field_row(body, "控制线")
+        row = tk.Frame(parent, bg=theme.CARD)
+        row.pack(fill="x", pady=(8, 0))
         self.dtr_var = tk.BooleanVar(value=True)
         self.rts_var = tk.BooleanVar(value=True)
         self.dtr_check = FlatCheck(row, "DTR", self.dtr_var, font=self.fonts["small"],
                                    bg=theme.CARD, command=self._apply_control_lines)
-        self.dtr_check.pack(side="left", padx=(0, 12))
+        self.dtr_check.pack(side="left")
         self.rts_check = FlatCheck(row, "RTS", self.rts_var, font=self.fonts["small"],
                                    bg=theme.CARD, command=self._apply_control_lines)
-        self.rts_check.pack(side="left")
+        self.rts_check.pack(side="left", padx=(14, 0))
 
-        row = self._field_row(body, "复位")
+        row = self._field_row(parent, "复位")
         ttk.Combobox(row, textvariable=self.reset_mode_var, values=list(sp.RESET_MODES),
-                     state="readonly", width=8).pack(side="left", fill="x", expand=True)
-        RoundButton(row, text="复位", style="Secondary.TButton", width=4,
-                    command=self._pulse_reset).pack(side="left", padx=(6, 0))
+                     state="readonly", width=9).pack(side="left", fill="x", expand=True)
+        RoundButton(row, text="复位", style="Secondary.TButton", width=3,
+                    command=self._pulse_reset).pack(side="left", padx=(5, 0))
+
+    def _build_info(self, body: tk.Frame) -> None:
+        """连接信息：收发计数 + 输出线/输入线电平 + 设备描述，填满侧栏下方空白。"""
+        self.info_box = box = tk.Frame(body, bg=theme.CARD)
+        box.pack(fill="both", expand=True, pady=(8, 0))
+        tk.Frame(box, bg=theme.BORDER, height=1).pack(fill="x", pady=(0, 8))
+
+        tk.Label(box, text="连接信息", bg=theme.CARD, fg=theme.MUTED,
+                 font=(self.fonts["family"], 8), anchor="w").pack(fill="x")
+
+        self.info_count_var = tk.StringVar(value="Rx 0 B · Tx 0 B")
+        tk.Label(box, textvariable=self.info_count_var, bg=theme.CARD, fg=theme.TEXT,
+                 font=self.fonts["small"], anchor="w").pack(fill="x", pady=(5, 0))
+
+        self.info_out_var = tk.StringVar(value="DTR 高 · RTS 高")
+        tk.Label(box, textvariable=self.info_out_var, bg=theme.CARD, fg=theme.MUTED,
+                 font=self.fonts["small"], anchor="w").pack(fill="x", pady=(2, 0))
+
+        self.info_in_var = tk.StringVar(value="CTS — · DSR —")
+        tk.Label(box, textvariable=self.info_in_var, bg=theme.CARD, fg=theme.MUTED,
+                 font=self.fonts["small"], anchor="w").pack(fill="x", pady=(2, 0))
+
+        # 提示只在真的有问题时出现（例如流控开着但 CTS 一直是低）
+        self.info_hint_var = tk.StringVar(value="")
+        self.info_hint = tk.Label(box, textvariable=self.info_hint_var, bg=theme.CARD,
+                                  fg=theme.AMBER, font=(self.fonts["family"], 8),
+                                  anchor="w", justify="left",
+                                  wraplength=int(round(185 * self._k)))
+
+    def _refresh_info(self) -> None:
+        if not hasattr(self, "info_count_var"):
+            return
+        self.info_count_var.set(f"Rx {self.link.rx_bytes} B · Tx {self.link.tx_bytes} B")
+
+        rts_text = ("驱动" if sp.FLOW_MODES.get(self.flow_var.get()) == "rtscts"
+                    else ("高" if self.rts_var.get() else "低"))
+        self.info_out_var.set(
+            f"DTR {'高' if self.dtr_var.get() else '低'} · RTS {rts_text}")
+
+        hint = ""
+        if self.link.is_open:
+            status = self.link.modem_status()
+            self.info_in_var.set(
+                f"CTS {'高' if status['cts'] else '低'} · "
+                f"DSR {'高' if status['dsr'] else '低'}")
+            if (sp.FLOW_MODES.get(self.flow_var.get()) == "rtscts"
+                    and not status["cts"]):
+                hint = "CTS 一直为低：硬件流控下发送会超时，建议把流控改成「无」"
+        else:
+            self.info_in_var.set("CTS — · DSR —")
+        if hasattr(self, "info_hint_var"):
+            self.info_hint_var.set(hint)
+            if hint and not self.info_hint.winfo_manager():
+                self.info_hint.pack(fill="x", pady=(6, 0))
+            elif not hint and self.info_hint.winfo_manager():
+                self.info_hint.pack_forget()
+
+
 
     # ------------------------------------------------------------ 右侧
 
@@ -176,7 +260,7 @@ class SerialPanel(tk.Frame):
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
 
-        self.chat = tk.Canvas(body, bg=theme.CARD, highlightthickness=0, bd=0,
+        self.chat = tk.Canvas(body, bg=WX_BG, highlightthickness=0, bd=0,
                               width=200, height=1)
         self.chat.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(body, orient="vertical", command=self.chat.yview)
@@ -272,7 +356,7 @@ class SerialPanel(tk.Frame):
 
         foot = tk.Frame(body, bg=theme.CARD)
         foot.pack(fill="x", pady=(8, 0))
-        RoundButton(foot, text="发送", style="Primary.TButton", width=6,
+        RoundButton(foot, text="发送", style="Wx.TButton", width=5,
                     command=self.send_once).pack(side="right")
         self.times_box = tk.Frame(foot, bg=theme.CARD)
         self.timer_chk = FlatCheck(foot, "自动发送  间隔(ms)", self.timer_var,
@@ -330,37 +414,66 @@ class SerialPanel(tk.Frame):
         if self._autoscroll.get():
             self.chat.yview_moveto(1.0)
 
+    def _draw_avatar(self, x: float, y: float, kind: str, tag: str) -> None:
+        size = int(round(34 * self._k))
+        rx = kind == "rx"
+        draw_round_rect(self.chat, x, y, x + size, y + size, int(round(6 * self._k)),
+                        WX_AV_RX if rx else WX_AV_TX, "", 0, tags=(tag + "a",))
+        self.chat.create_text(x + size / 2, y + size / 2, text="板" if rx else "我",
+                              fill=WX_AV_RX_TXT if rx else WX_AV_TX_TXT,
+                              font=(self.fonts["family"], 9), tags=(tag + "a",))
+
     def _draw_message(self, msg: dict) -> None:
-        w = self._chat_width()
-        margin, gap = self._margins()
-        pad_x = int(round(12 * self._k))
-        pad_y = int(round(7 * self._k))
-        max_text = max(140, int(w * 0.72) - 2 * pad_x)
+        """一条消息：头像 + 气泡 + 小三角，接收在左（白）、发送在右（绿）。"""
+        wx = self._chat_width()
+        k = self._k
+        margin = int(round(12 * k))
+        gap = int(round(10 * k))
+        avatar = int(round(34 * k))
+        gap_av = int(round(7 * k))
+        pad_x = int(round(11 * k))
+        pad_y = int(round(7 * k))
+        tail = int(round(6 * k))
         rx = msg["kind"] == "rx"
         tag = f"m{msg['id']}"
-        fg = theme.TEXT
-        fill = "#f4f7fc" if rx else theme.ACCENT_SOFT
-        border = theme.BORDER if rx else "#d3e2fd"
 
         if self._timestamp.get():
-            hx = margin if rx else w - margin
-            self.chat.create_text(hx, self._y, text=("Rx  " if rx else "Tx  ") + msg["stamp"],
-                                  anchor="nw" if rx else "ne", fill=theme.MUTED,
-                                  font=(self.fonts["family"], 8), tags=(tag,))
-            self._y += int(round(18 * self._k))
+            self.chat.create_text(wx / 2, self._y, text=msg["stamp"], anchor="n",
+                                  fill=WX_TIME, font=(self.fonts["family"], 8), tags=(tag,))
+            self._y += int(round(15 * k))
 
+        max_text = max(120, int(wx * 0.62) - 2 * pad_x)
         item = self.chat.create_text(0, 0, text=msg["text"], anchor="nw", width=max_text,
-                                     font=self._msg_font(msg["mono"]), fill=fg,
+                                     font=self._msg_font(msg["mono"]), fill=WX_TEXT,
                                      tags=(tag + "t",))
         bbox = self.chat.bbox(item) or (0, 0, max_text, 20)
         tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
         bw, bh = tw + 2 * pad_x, th + 2 * pad_y
-        x0 = margin if rx else max(margin, w - margin - bw)
+
         y0 = self._y
-        draw_round_rect(self.chat, x0, y0, x0 + bw, y0 + bh, int(round(10 * self._k)),
-                        fill, border, 1, tags=(tag + "r",))
-        self.chat.coords(item, x0 + pad_x, y0 + pad_y)
-        self.chat.tag_lower(tag + "r", item)
+        if rx:
+            ax = margin
+            bx = margin + avatar + gap_av
+        else:
+            ax = wx - margin - avatar
+            bx = ax - gap_av - bw
+        bx = max(ax + avatar + gap_av, bx) if rx else max(margin + avatar, bx)
+
+        self._draw_avatar(ax, y0, msg["kind"], tag)
+
+        fill = WX_RX_BG if rx else WX_TX_BG
+        draw_round_rect(self.chat, bx, y0, bx + bw, y0 + bh, int(round(6 * k)),
+                        fill, "", 0, tags=(tag + "r",))
+        ty = y0 + int(round(12 * k))
+        if rx:
+            tri = [(bx + 1, ty), (bx - tail, ty - tail), (bx - tail, ty + tail)]
+        else:
+            edge = bx + bw - 1
+            tri = [(edge, ty), (edge + tail, ty - tail), (edge + tail, ty + tail)]
+        self.chat.create_polygon(tri, fill=fill, outline="", tags=(tag + "r",))
+
+        self.chat.coords(item, bx + pad_x, y0 + pad_y)
+        self.chat.tag_lower(tag + "r", tag + "t")
         self._y = y0 + bh + gap
 
     def _render_all(self) -> None:
@@ -471,6 +584,7 @@ class SerialPanel(tk.Frame):
         self._set_state(f"已连接 {port} @ {baud}", theme.GREEN)
         self._show_placeholder(f"已连接 {port}，等待数据…")
         self.log("ok", f"串口已打开：{port} @ {baud} · 流控 {self.flow_var.get()}")
+        self._refresh_info()
         if hardware_flow:
             self.log("info", "RTS/CTS 流控已启用，RTS 由驱动控制，手动 RTS 已禁用")
 
@@ -480,6 +594,7 @@ class SerialPanel(tk.Frame):
         self._open_port = ""
         self.rts_check.set_enabled(True)
         self.btn_open.configure(text="打开串口", style="Primary.TButton")
+        self._refresh_info()
         self._set_state(state, theme.MUTED if state == "已断开" else theme.RED)
         self._show_placeholder(placeholder)
         self._stop_timer()
@@ -638,6 +753,9 @@ class SerialPanel(tk.Frame):
                     self.log("err", f"串口读取异常：{err}")
                     self._close_link("连接已丢失", "连接已丢失 · 请检查串口线或设备供电")
             self._update_counts()
+            self._info_tick += 1
+            if self._info_tick % 10 == 0:      # 约 0.6 秒读一次 CTS/DSR，别每次都碰驱动
+                self._refresh_info()
             self._port_tick += 1
             if self._port_tick % 20 == 0:          # 约 1.2 秒扫一次，兼顾热插拔与开销
                 ports = sp.available_ports()
@@ -693,6 +811,8 @@ class SerialPanel(tk.Frame):
 
     def _update_counts(self) -> None:
         self.count_var.set(f"Rx {self.link.rx_bytes} B · Tx {self.link.tx_bytes} B")
+        if hasattr(self, "info_count_var"):
+            self.info_count_var.set(self.count_var.get())
 
     def _clear_recv(self) -> None:
         self._messages.clear()
@@ -785,12 +905,26 @@ class ScrollArea(tk.Frame):
         self.canvas.bind("<Leave>", self._unbind_wheel)
 
     def _on_inner(self, _event=None) -> None:
+        self._fit_height()
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
         self._sync_bar()
 
     def _on_canvas(self, event) -> None:
         self.canvas.itemconfigure(self._win, width=event.width)
+        self._fit_height()
         self._sync_bar()
+
+    def _fit_height(self) -> None:
+        """内容比可视区矮时把内层拉满，侧栏底部的信息块才能吃到剩余高度。"""
+        try:
+            need = self.inner.winfo_reqheight()
+            avail = self.canvas.winfo_height()
+            current = int(float(self.canvas.itemcget(self._win, "height") or 0))
+        except (tk.TclError, ValueError):
+            return
+        want = max(need, avail)
+        if want > 1 and want != current:
+            self.canvas.itemconfigure(self._win, height=want)
 
     def _sync_bar(self) -> None:
         need = self.inner.winfo_reqheight() > self.canvas.winfo_height() + 2
@@ -811,3 +945,52 @@ class ScrollArea(tk.Frame):
     def _wheel(self, event) -> None:
         if self._sb_on:
             self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+
+class FoldSection(tk.Frame):
+    """可折叠分组：一行标题 + ▸/▾，点开后把内容展开。
+
+    侧栏低频参数（位宽、流控、控制线、复位）收在这里，
+    默认收起只留「串口 + 波特率 + 打开」，窄侧栏也不再满屏控件。
+    """
+
+    def __init__(self, master: tk.Misc, title: str, fonts: dict,
+                 expanded: bool = False, on_toggle=None) -> None:
+        super().__init__(master, bg=theme.CARD)
+        self._expanded = False
+        self._on_toggle = on_toggle
+        tk.Frame(self, bg=theme.BORDER, height=1).pack(fill="x", pady=(0, 5))
+
+        head = tk.Frame(self, bg=theme.CARD, cursor="hand2")
+        head.pack(fill="x")
+        self._title = tk.Label(head, text=title, bg=theme.CARD, fg=theme.MUTED,
+                               font=fonts["small"], anchor="w")
+        self._title.pack(side="left")
+        self._arrow = tk.Label(head, text="▸", bg=theme.CARD, fg=theme.MUTED,
+                               font=fonts["small"])
+        self._arrow.pack(side="right")
+
+        self.content = tk.Frame(self, bg=theme.CARD)
+        for widget in (head, self._title, self._arrow):
+            widget.bind("<Button-1>", self._toggle)
+            widget.bind("<Enter>", lambda _e: self._hover(True))
+            widget.bind("<Leave>", lambda _e: self._hover(False))
+        self.set_expanded(expanded)
+
+    def _hover(self, on: bool) -> None:
+        color = theme.TEXT if on else theme.MUTED
+        self._title.configure(fg=color)
+        self._arrow.configure(fg=color)
+
+    def _toggle(self, _event=None) -> None:
+        self.set_expanded(not self._expanded)
+
+    def set_expanded(self, flag: bool) -> None:
+        self._expanded = flag
+        self._arrow.configure(text="▾" if flag else "▸")
+        if flag:
+            self.content.pack(fill="x", pady=(6, 0))
+        else:
+            self.content.pack_forget()
+        if self._on_toggle is not None:
+            self._on_toggle(flag)

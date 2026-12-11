@@ -254,6 +254,22 @@ class SerialLink:
         except Exception:
             pass
 
+    def modem_status(self) -> dict[str, bool]:
+        """读四根输入线（CTS/DSR/RI/CD）；个别驱动不支持时按 False 返回。
+
+        硬件流控下 CTS 是「对方允许发送」：一直是低电平说明对端没接这根线，
+        发送就会卡到 write_timeout，界面上直接把电平露出来好定位。
+        """
+        status = {"cts": False, "dsr": False, "ri": False, "cd": False}
+        if self._ser is None:
+            return status
+        for key in list(status):
+            try:
+                status[key] = bool(getattr(self._ser, key))
+            except Exception:
+                pass
+        return status
+
     def close(self) -> None:
         self._stop.set()
         thread = self._thread

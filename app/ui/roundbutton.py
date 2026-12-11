@@ -34,6 +34,10 @@ STYLES: dict[str, dict] = {
         fill=theme.RED, hover="#b91c1c", press="#991b1b",
         fg="#ffffff", border="", off_fill="#f0b4b4", off_fg="#fff5f5",
         padx=18, pady=6, size=10, bold=True),
+    "Wx.TButton": dict(
+        fill="#07c160", hover="#06ad56", press="#059b4c",
+        fg="#ffffff", border="", off_fill="#b7e6c9", off_fg="#f2fff7",
+        padx=20, pady=6, size=10, bold=True),
 }
 
 _FAMILY_CACHE: dict[int, str] = {}

@@ -312,6 +312,23 @@ def main() -> int:
         panel._refresh_format()
         panel.send_text.delete("1.0", "end")
 
+        # 微信风格气泡：收到白、发出绿，头像与三角都在
+        panel._clear_recv()
+        panel._add_message("rx", "PONG")
+        panel._add_message("tx", "PING")
+        app.update()
+        shapes = [(panel.chat.type(i), panel.chat.itemcget(i, "fill"))
+                  for i in panel.chat.find_all()]
+        fills = {fill for kind, fill in shapes if kind == "polygon"}
+        texts = [panel.chat.itemcget(i, "text") for i in panel.chat.find_all()
+                 if panel.chat.type(i) == "text"]
+        wx_ok = ("#ffffff" in fills and "#95ec69" in fills
+                 and "板" in texts and "我" in texts)
+        print(("  PASS  " if wx_ok else "  FAIL  ")
+              + f"微信气泡（白底/绿底/头像 {'齐全' if wx_ok else fills}）")
+        ok &= wx_ok
+        panel._clear_recv()
+
         panel.toggle_port()
         app.update()
 
