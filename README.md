@@ -4,7 +4,7 @@
 
 选一个 STM32 工程目录，它会自动找到 OpenOCD / CMake / Ninja / arm-none-eabi-gcc，识别芯片与 target，写好 `.vscode/tasks.json`、`settings.json`、`.clang-format` 和 `CMakeLists.txt` 的编译模式托管块，然后就能在窗口里直接编译、烧录，或者到 VS Code 状态栏点按钮。
 
-当前版本：**v2.6**
+当前版本：**v2.10**
 
 ![platform](https://img.shields.io/badge/platform-Windows-2563eb)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
