@@ -301,7 +301,7 @@ class SerialPanel(tk.Frame):
 
     def _fit_input(self, event) -> None:
         """窄窗口先把「次数」整组收起，保证发送按钮和 CRLF 不被挤掉。"""
-        narrow = event.width < 700
+        narrow = event.width < int(round(700 * self._k))
         shown = bool(self.times_box.winfo_manager())
         if narrow and shown:
             self.times_box.pack_forget()
@@ -310,14 +310,15 @@ class SerialPanel(tk.Frame):
 
     def _fit_bar(self, event) -> None:
         """窄窗口依次收起 Rx/Tx 计数、「格式」标签，保证复选框与按钮不被挤出。"""
-        narrow = event.width < 820
+        # 阈值按 DPI 折算：界面整体放大后控件更宽，阈值不跟着放大就会重叠
+        narrow = event.width < int(round(820 * self._k))
         shown = bool(self.count_label.winfo_manager())
         if narrow and shown:
             self.count_label.pack_forget()
         elif not narrow and not shown:
             self.count_label.pack(side="left", padx=(12, 0))
 
-        tight = event.width < 700
+        tight = event.width < int(round(700 * self._k))
         tag_shown = bool(self.fmt_label.winfo_manager())
         if tight and tag_shown:
             self.fmt_label.pack_forget()
