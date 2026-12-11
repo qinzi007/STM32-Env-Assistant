@@ -14,6 +14,17 @@ from app import __version__
 # 新版本放最前面；每次更新加一条
 CHANGELOG: list[dict] = [
     {
+        "version": "2.13",
+        "date": "2026-12-11",
+        "items": [
+            "源文件收录新增 #include 校验：解析无条件的 #include \"...\"，在已登记/待新增/同目录里试解析",
+            "解析不到的列成 include 行；#include \"sub/x.h\" 会反推并补上 User/Inc 这类根目录，而不是只补子目录",
+            "#ifdef / #if 块里的 include 不参与判断，避免 stm32xxxx_hal_conf.h 里未启用外设造成大量误报",
+            "include 行用琥珀色标出，说明列显示「补哪个目录」或「工程里找不到」；列宽按窗口自适应",
+            "tools/add_sources.py 同步输出 include 结论（含 --json）",
+        ],
+    },
+    {
         "version": "2.12",
         "date": "2026-12-11",
         "items": [

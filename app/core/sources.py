@@ -47,6 +47,20 @@ KEYWORDS = {"PRIVATE", "PUBLIC", "INTERFACE", "SYSTEM", "BEFORE", "AFTER"}
 
 
 @dataclass
+class IncludeIssue:
+    """某条 `#include "..."` 在现有 include 路径里找不到对应文件。"""
+
+    source: str          # 哪个文件写的这条 include（相对路径）
+    token: str           # include 的内容，如 sub/deep.h
+    root: str = ""       # 自动补上的 include 根目录；空 = 工程里也找不到这个文件
+
+    def text(self) -> str:
+        if self.root:
+            return f"{self.source} → #include \"{self.token}\"（已补 {self.root}）"
+        return f"{self.source} → #include \"{self.token}\"（工程里找不到该头文件）"
+
+
+@dataclass
 class Plan:
     """一次检测的结论：要加什么、CMake 里已经有什么、哪些登记已失效。"""
 
@@ -57,6 +71,7 @@ class Plan:
     stale_includes: list[str] = field(default_factory=list)
     registered_sources: list[str] = field(default_factory=list)
     registered_includes: list[str] = field(default_factory=list)
+    unresolved: list[IncludeIssue] = field(default_factory=list)  # 解析不到的 #include
     error: str = ""
 
     @property
@@ -74,6 +89,8 @@ class Plan:
         if self.includes:
             parts.append(f"{len(self.includes)} 个头文件目录")
         text = "、".join(parts) if parts else "无需收录"
+        if self.unresolved:
+            text += f"；{len(self.unresolved)} 条 include 解析不到"
         if self.stale:
             text += f"；另有 {len(self.stale)} 条登记已失效"
         return text
@@ -200,10 +217,11 @@ def _walk(project: Path):
         yield Path(root), files
 
 
-def scan(project: Path) -> tuple[list[str], list[str]]:
-    """返回 (源文件相对路径列表, 头文件所在目录列表)，均已排序去重。"""
+def _scan_all(project: Path) -> tuple[list[str], list[str], list[str]]:
+    """返回 (源文件, 头文件, 头文件目录)，均已排序去重。"""
     sources: set[str] = set()
-    headers: set[str] = set()
+    header_files: set[str] = set()
+    header_dirs: set[str] = set()
     for folder, files in _walk(project):
         for name in files:
             suffix = Path(name).suffix
@@ -215,8 +233,94 @@ def scan(project: Path) -> tuple[list[str], list[str]]:
                     continue      # main.c / gpio.c / stm32f1xx_it.c ...
                 sources.add(rel)
             elif suffix in HEADER_EXTS:
-                headers.add(_rel(folder, project))
-    return sorted(sources, key=str.lower), sorted(headers, key=str.lower)
+                header_files.add(rel)
+                header_dirs.add(_rel(folder, project))
+    return (sorted(sources, key=str.lower),
+            sorted(header_files, key=str.lower),
+            sorted(header_dirs, key=str.lower))
+
+
+def scan(project: Path) -> tuple[list[str], list[str]]:
+    """返回 (源文件相对路径列表, 头文件所在目录列表)。"""
+    sources, _headers, dirs = _scan_all(project)
+    return sources, dirs
+
+
+# ---------------------------------------------------------------- include 解析
+
+INCLUDE_RE = re.compile(r'^\s*#\s*include\s+"([^"]+)"')
+_IF_RE = re.compile(r"^\s*#\s*if(n?def)?\b")
+_ENDIF_RE = re.compile(r"^\s*#\s*endif\b")
+
+
+def _includes_of(project: Path, rel: str) -> list[str]:
+    """读一个文件里**无条件**的 `#include "..."`。
+
+    `#ifdef HAL_XXX_MODULE_ENABLED` 里的 include 只在宏打开时才生效，
+    像 stm32f1xx_hal_conf.h 会把所有外设头都写一遍，直接全算会报一堆假缺失。
+    所以按预处理块深度过滤：只看最外层（depth 0）的 include。
+    尖括号的系统头不算。
+    """
+    path = project / rel
+    try:
+        text = detect.read_text(path)
+    except OSError:
+        return []
+    out: list[str] = []
+    depth = 0
+    for line in text.splitlines():
+        if _IF_RE.match(line):
+            depth += 1
+            continue
+        if _ENDIF_RE.match(line):
+            depth = max(0, depth - 1)
+            continue
+        if depth:
+            continue
+        m = INCLUDE_RE.match(line)
+        if m and m.group(1).strip():
+            out.append(m.group(1).strip())
+    return out
+
+
+def _resolves(project: Path, from_rel: str, token: str, candidates: set[str]) -> bool:
+    """这条 include 能不能被找到：先看同目录，再看各 include 目录。"""
+    token = token.replace("\\", "/")
+    while token.startswith("./"):
+        token = token[2:]
+    base = (project / from_rel).parent
+    if (base / token).is_file():
+        return True
+    for folder in candidates:
+        if (project / folder / token).is_file():
+            return True
+    return False
+
+
+def _include_root(project: Path, token: str, header_files: list[str]) -> str:
+    """按 `#include "sub/x.h"` 反推该加的 include 根目录。
+
+    头文件在 `User/Inc/sub/x.h`、include 写 `"sub/x.h"` 时，需要的是
+    `User/Inc` 而不是 `User/Inc/sub`——从完整路径里把 token 前缀削掉即可。
+    """
+    token = token.replace("\\", "/")
+    while token.startswith("./"):
+        token = token[2:]
+    for rel in header_files:
+        if rel.endswith("/" + token):
+            return rel[: len(rel) - len(token)].rstrip("/")
+    return ""
+
+
+def _check_includes(project: Path, sources: list[str], headers: list[str],
+                    candidates: set[str]) -> list[IncludeIssue]:
+    issues: list[IncludeIssue] = []
+    for rel in sources + headers:
+        for token in _includes_of(project, rel):
+            if _resolves(project, rel, token, candidates):
+                continue
+            issues.append(IncludeIssue(source=rel, token=token))
+    return issues
 
 
 def plan(project: Path) -> Plan:
@@ -241,9 +345,26 @@ def plan(project: Path) -> Plan:
     result.registered_sources = sorted(set(top_sources), key=str.lower)
     result.registered_includes = sorted(set(top_includes), key=str.lower)
 
-    all_sources, header_dirs = scan(project)
+    all_sources, header_files, header_dirs = _scan_all(project)
     result.sources = [x for x in all_sources if _key(x) not in registered_s]
     result.includes = [x for x in header_dirs if _key(x) not in registered_i]
+
+    # include 解析：先按“已登记 + 将要新增 + 文件同目录”判断能否找到，
+    # 找不到的再按 #include 里的子路径反推该补的根目录（如 User/Inc）。
+    candidates = {_key(x) for x in top_includes} | mx_includes | {_key(x) for x in header_dirs}
+    issues = _check_includes(project, all_sources, header_files, candidates)
+    if issues:
+        known = {_key(x) for x in result.includes} | registered_i
+        for issue in issues:
+            root = _include_root(project, issue.token, header_files)
+            if root and _key(root) not in known:
+                issue.root = root
+                result.includes.append(root)
+                known.add(_key(root))
+            elif root:
+                issue.root = root
+        result.unresolved = issues
+        result.includes = sorted(set(result.includes), key=str.lower)
 
     # 只检查顶层托管区的失效登记（CubeMX 那份会被重新生成，轮不到我们管）
     for rel in top_sources:
@@ -389,6 +510,9 @@ def report(project: Path, prefix: str = "") -> list[str]:
         lines.append(f"待收录头文件目录：{', '.join(p.includes)}")
     if p.stale:
         lines.append(f"登记已失效：{', '.join(p.stale)}（用 --prune 清理）")
+    if p.unresolved:
+        lines.append(f"include 解析不到 {len(p.unresolved)} 条：")
+        lines.extend(f"  {issue.text()}" for issue in p.unresolved)
     if not lines:
         return [f"{prefix}源文件：已全部收录"]
     out = [f"{prefix}{lines[0]}"]

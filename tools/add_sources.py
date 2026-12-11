@@ -48,6 +48,8 @@ def _print_plan(proj: Path, plan: sources.Plan) -> None:
         bits.append(f"+{len(plan.sources)} 源文件")
     if plan.includes:
         bits.append(f"+{len(plan.includes)} 头目录")
+    if plan.unresolved:
+        bits.append(f"{len(plan.unresolved)} 条 include 待确认")
     if plan.stale:
         bits.append(f"{len(plan.stale)} 条失效")
     print(f"{head:<44} {' / '.join(bits)}")
@@ -55,6 +57,8 @@ def _print_plan(proj: Path, plan: sources.Plan) -> None:
         print(f"    src  {item}")
     for item in plan.includes:
         print(f"    inc  {item}")
+    for issue in plan.unresolved:
+        print(f"    inc  {issue.text()}")
     for item in plan.stale:
         print(f"    gone {item}")
 
@@ -105,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
             "project": str(proj),
             "sources": plan.sources,
             "includes": plan.includes,
+            "unresolved": [{"source": i.source, "token": i.token, "root": i.root}
+                           for i in plan.unresolved],
             "stale": plan.stale,
             "error": plan.error,
         })

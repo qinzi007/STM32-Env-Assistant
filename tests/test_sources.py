@@ -174,6 +174,32 @@ def main() -> int:
         check("写入前生成备份", ok6 and len(baks) == 1, str(baks))
         check("备份内容与写入前一致",
               baks and "Core/Src/b.c" not in baks[0].read_text(encoding="utf-8"))
+
+        print("\n[8] #include 解析")
+        inc = make_project(base, "Includes")
+        (inc / "App").mkdir()
+        (inc / "Lib" / "Inc" / "deep").mkdir(parents=True)
+        (inc / "App" / "app.c").write_text(
+            '#include "app.h"\n#include "deep/deep.h"\n#include "nope.h"\n'
+            '#include <stdio.h>\n', encoding="utf-8")
+        (inc / "App" / "app.h").write_text("/* h */\n", encoding="utf-8")
+        (inc / "Lib" / "Inc" / "deep" / "deep.h").write_text("/* h */\n", encoding="utf-8")
+        p7 = sources.plan(inc)
+        tokens = [i.token for i in p7.unresolved]
+        check("同目录头文件不算缺失", "app.h" not in tokens, str(tokens))
+        check("<stdio.h> 不当用户头", "stdio.h" not in tokens, str(tokens))
+        deep = next((i for i in p7.unresolved if i.token == "deep/deep.h"), None)
+        check("子路径 include 反推出根目录 Lib/Inc",
+              deep is not None and deep.root == "Lib/Inc", str(p7.unresolved))
+        check("根目录已加入待收录", "Lib/Inc" in p7.includes, str(p7.includes))
+        nope = next((i for i in p7.unresolved if i.token == "nope.h"), None)
+        check("工程里找不到的头文件如实报告",
+              nope is not None and not nope.root, str(p7.unresolved))
+        sources.apply(inc, do_backup=False)
+        after = sources.plan(inc)
+        check("补完根目录后只剩真正缺失的 include",
+              [i.token for i in after.unresolved] == ["nope.h"],
+              str([i.token for i in after.unresolved]))
     finally:
         shutil.rmtree(base, ignore_errors=True)
 

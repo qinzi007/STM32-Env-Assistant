@@ -17,7 +17,7 @@ from app.ui import theme
 from app.ui.format import short_path
 from app.ui.flatcheck import FlatCheck
 from app.ui.roundbutton import RoundButton
-from app.ui.roundcard import RoundCard
+from app.ui.roundcard import RoundCard, scale_factor
 
 
 class SourcesPage(tk.Frame):
@@ -87,9 +87,9 @@ class SourcesPage(tk.Frame):
         cols = ("kind", "path", "note")
         self.tree = ttk.Treeview(body, columns=cols, show="headings",
                                  style="Dl.Treeview", selectmode="browse")
-        for col, text, width, anchor in (("kind", "类型", 90, "w"),
-                                         ("path", "路径（相对工程根目录）", 520, "w"),
-                                         ("note", "说明", 220, "w")):
+        for col, text, width, anchor in (("kind", "类型", 86, "w"),
+                                         ("path", "路径（相对工程根目录）", 340, "w"),
+                                         ("note", "说明", 320, "w")):
             self.tree.heading(col, text=text, anchor=anchor)
             self.tree.column(col, width=width, minwidth=60, anchor=anchor,
                              stretch=(col == "path"))
@@ -99,14 +99,25 @@ class SourcesPage(tk.Frame):
         self.tree.configure(yscrollcommand=self.sb.set)
         self.tree.tag_configure("src", foreground=theme.TEXT)
         self.tree.tag_configure("inc", foreground=theme.ACCENT)
+        self.tree.tag_configure("warn", foreground=theme.AMBER)
         self.tree.tag_configure("stale", foreground=theme.MUTED)
         self.tree.bind("<Double-1>", self._open_row)
+        self.tree.bind("<Configure>", self._fit_columns)
 
         self.empty_var = tk.StringVar(value="选好工程后会自动扫描")
         self.empty = tk.Label(body, textvariable=self.empty_var, bg=theme.CARD,
                               fg=theme.MUTED, font=self.fonts["small"],
                               anchor="center", justify="center")
         self.empty.grid(row=0, column=0, columnspan=2, sticky="nsew", pady=20)
+
+    def _fit_columns(self, event) -> None:
+        """按可视宽度分配三列，避免说明列被裁掉。"""
+        width = max(360, event.width - 6)
+        kind = int(round(86 * scale_factor(self)))
+        path = max(180, int(width * 0.36))
+        self.tree.column("kind", width=kind)
+        self.tree.column("path", width=path)
+        self.tree.column("note", width=max(160, width - kind - path - 4))
 
     def _build_actions(self) -> None:
         card = RoundCard(self, radius=12)
@@ -167,6 +178,8 @@ class SourcesPage(tk.Frame):
     def _summary_text(plan: sources.Plan) -> str:
         parts = [f"待收录源文件 {len(plan.sources)}",
                  f"头文件目录 {len(plan.includes)}"]
+        if plan.unresolved:
+            parts.append(f"include 待补 {len(plan.unresolved)}")
         if plan.stale:
             parts.append(f"失效登记 {len(plan.stale)}")
         return "  ·  ".join(parts)
@@ -181,6 +194,10 @@ class SourcesPage(tk.Frame):
             rows.append(("src", "源文件", rel, "加入 target_sources"))
         for rel in plan.includes:
             rows.append(("inc", "头目录", rel, "加入 target_include_directories"))
+        for issue in plan.unresolved:
+            note = (f"{issue.token} → 补 {issue.root}" if issue.root
+                    else f"{issue.token} → 工程里找不到该头文件")
+            rows.append(("warn", "include", issue.source, note))
         for rel in plan.stale_sources:
             rows.append(("stale", "失效源文件", rel, "文件已删除，勾选后可清理"))
         for rel in plan.stale_includes:
@@ -222,7 +239,7 @@ class SourcesPage(tk.Frame):
         if plan is None or plan.error:
             messagebox.showerror("源文件收录", plan.error if plan else "扫描失败")
             return
-        if plan.empty and not (self.prune_var.get() and plan.stale):
+        if plan.empty and not plan.unresolved and not (self.prune_var.get() and plan.stale):
             self.status_var.set("无需收录")
             self.log("info", "源文件收录：构建列表与源码一致，无需改动")
             return
