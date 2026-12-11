@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import detect
+from . import detect, sources
 
 BEGIN = "# >>> stm32-env-tool 托管块（自动生成，请勿手工修改本块内容）>>>"
 END = "# <<< stm32-env-tool 托管块结束 <<<"
@@ -359,42 +359,6 @@ def apply_project_name(project: Path, new_name: str) -> tuple[bool, str]:
     return True, f"工程名 {m.group(1)} -> {new_name}"
 
 
-def apply_user_sources(project: Path, names: list[str]) -> tuple[bool, str]:
-    top = project / "CMakeLists.txt"
-    if not top.is_file():
-        return False, "缺少顶层 CMakeLists.txt"
-    text = detect.read_text(top)
-    m = re.search(r"target_sources\s*\(\s*\$\{CMAKE_PROJECT_NAME\}\s+PRIVATE", text)
-    if not m:
-        return False, "未找到 target_sources 块，需手工添加"
-
-    open_idx = text.index("(", m.start())
-    depth, close_idx = 0, -1
-    for i in range(open_idx, len(text)):
-        if text[i] == "(":
-            depth += 1
-        elif text[i] == ")":
-            depth -= 1
-            if depth == 0:
-                close_idx = i
-                break
-    if close_idx < 0:
-        return False, "target_sources 括号不匹配"
-
-    nl = detect.newline_of(text)
-    inner = text[open_idx:close_idx]
-    already = {m.lower() for m in re.findall(r"([A-Za-z0-9_.\-]+\.c)\b", inner)}
-    todo = [n for n in names if Path(n).name.lower() not in already]
-    if not todo:
-        return True, "源文件已在构建列表中"
-    payload = "".join(f"    Core/Src/{n}{nl}" for n in todo)
-    hint = re.search(r"#\s*Add user sources here", inner)
-    insert_at = open_idx + hint.end() if hint else close_idx
-    text = text[:insert_at] + nl + payload.rstrip("\r\n") + text[insert_at:]
-    detect.write_text(top, text)
-    return True, f"已收录 {len(todo)} 个源文件"
-
-
 # ---------------------------------------------------------------- VS Code 配置
 
 
@@ -606,10 +570,7 @@ def plan_actions(cfg: Config) -> list[str]:
             f"③ 工程名：{cur} → {want}" if needed else "③ 工程名：无需修正"
         )
     if cfg.fix_sources:
-        missing = detect.find_missing_sources(p)
-        lines.append(
-            f"④ 收录源文件：{', '.join(missing)}" if missing else "④ 源文件：无需收录"
-        )
+        lines.extend(sources.report(p, "④ "))
 
     mode_text = {"c": "纯 C 环境", "cpp_bare": "裸机 C++ 环境", "cpp_app": "应用层 C++ 环境"}
     lines.append(f"⑤ CMakeLists 编译模式：{mode_text.get(cfg.cpp_mode, cfg.cpp_mode)}"
@@ -658,9 +619,9 @@ def apply_config(cfg: Config, log) -> bool:
                 log("info", f"固件名随工程名同步为 {cfg.elf_name}")
 
     if cfg.fix_sources:
-        missing = detect.find_missing_sources(project)
-        if missing:
-            ok, msg = apply_user_sources(project, missing)
+        # 备份已由上面的 backup_files 统一做过，这里不再单独存一份
+        ok, msg = sources.apply(project, do_backup=False)
+        if msg != "无需收录，构建列表与源码一致":
             log("ok" if ok else "err", msg)
             ok_all &= ok
 

@@ -436,7 +436,7 @@ class App(tk.Tk):
         body = self._card(cols, "高级修复与写入", grid=(1, 1))
         self._check(body, "修正 CMAKE_PROJECT_NAME 与目录名不一致",
                     self.fix_name_var).pack(anchor="w", pady=1)
-        self._check(body, "收录 Core/Src 下未登记的源文件",
+        self._check(body, "收录自定义源文件与头文件目录（含子文件夹）",
                     self.fix_sources_var).pack(anchor="w", pady=1)
         self._check(body, "修改前备份原文件到 .stm32-env-backups/",
                     self.backup_var).pack(anchor="w", pady=1)

@@ -454,6 +454,11 @@ def find_user_sources(directory: Path) -> list[str]:
 
 
 def find_missing_sources(directory: Path) -> list[str]:
+    """只扫 Core/Src 顶层 .c 的旧实现，保留给老脚本/测试。
+
+    新代码请用 app.core.sources.plan()：支持子目录、.cpp 与头文件目录，
+    并且按完整路径比对（同名文件不会互相顶掉）。
+    """
     top = directory / "CMakeLists.txt"
     if not top.is_file():
         return []

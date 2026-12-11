@@ -1,9 +1,17 @@
 # 更新记录
 
-当前版本：**v2.10**
+当前版本：**v2.11**
 
 > 本文件由 `tools/gen_changelog.py` 从 `app/core/changelog.py` 生成，
 > 请改前者，再运行 `py tools/gen_changelog.py`。
+
+## v2.11 — 2026-12-11
+
+- 源文件收录重做：扫描全工程（自动跳过 build/Drivers/Middlewares/cmake），支持任意子目录、.c/.cpp/.cc/.cxx/.s
+- 按完整相对路径比对，Core/Src/util.c 与 User/Src/util.c 同名也能分别判断，不再漏收
+- 头文件目录一并收录：含 .h 的文件夹自动写进 target_include_directories
+- 登记了但文件已删的条目只报告不自动删，脚本加 --prune 才清理；写入幂等
+- 新增独立脚本 tools/add_sources.py：只检测 / --apply 写入 / --all 批量处理，退出码适合 CI
 
 ## v2.10 — 2026-12-11
 
