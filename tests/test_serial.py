@@ -129,7 +129,7 @@ def main() -> int:
     check("RTS 可拉低", link._ser.rts is False)
     link.pulse_dtr(0.01)
     check("DTR 脉冲后释放", link._ser.dtr is True)
-    check("复位方式齐全", set(sp.RESET_MODES) == {"DTR 脉冲", "RTS 脉冲", "DTR+RTS 脉冲"})
+    check("复位方式齐全", set(sp.RESET_MODES) == {"DTR", "RTS", "DTR+RTS"})
     link.close()
 
     print("\n[4] 打开 / 写入 / 后台读取 / 关闭")

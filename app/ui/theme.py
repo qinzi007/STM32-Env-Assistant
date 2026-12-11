@@ -187,6 +187,18 @@ def apply(root: tk.Tk) -> dict:
         background=[("pressed", "#d9e3f5"), ("active", "#e2e9f5"), ("disabled", "#f6f7fa")],
         foreground=[("disabled", "#9aa3b2")],
     )
+    # 侧栏窄行里的极紧凑按钮（如「复位」），只求放得下两个字
+    style.configure(
+        "Tiny.TButton",
+        background="#edf1f8", foreground="#33415c", bordercolor="#dbe2ee",
+        lightcolor="#edf1f8", darkcolor="#edf1f8",
+        padding=(5, 3), borderwidth=0, font=(family, 9),
+    )
+    style.map(
+        "Tiny.TButton",
+        background=[("pressed", "#d9e3f5"), ("active", "#e2e9f5"), ("disabled", "#f6f7fa")],
+        foreground=[("disabled", "#9aa3b2")],
+    )
 
     style.configure(
         "Danger.TButton",

@@ -66,7 +66,7 @@ class SerialPanel(tk.Frame):
         self.stopbits_var = tk.StringVar(value="1")
         self.parity_var = tk.StringVar(value="无校验")
         self.flow_var = tk.StringVar(value="无")
-        self.reset_mode_var = tk.StringVar(value="DTR 脉冲")
+        self.reset_mode_var = tk.StringVar(value="DTR")
         self.state_var = tk.StringVar(value="未连接")
 
         # ---- 显示与发送选项：换行默认开，符合"发送消息默认换行"
@@ -113,11 +113,11 @@ class SerialPanel(tk.Frame):
                  font=(self.fonts["family"], 10, "bold")).pack(side="left")
 
         row = self._field_row(body, "串口")
+        RoundButton(row, text="刷新", style="Mini.TButton", width=4,
+                    command=self.refresh_ports).pack(side="right")
         self.port_box = ttk.Combobox(row, textvariable=self.port_var, state="readonly",
                                      width=6)
-        self.port_box.pack(side="left", fill="x", expand=True)
-        RoundButton(row, text="刷新", style="Mini.TButton", width=4,
-                    command=self.refresh_ports).pack(side="left", padx=(6, 0))
+        self.port_box.pack(side="left", fill="x", expand=True, padx=(0, 6))
 
         row = self._field_row(body, "波特率")
         ttk.Combobox(row, textvariable=self.baud_var, values=sp.BAUD_RATES,
@@ -177,11 +177,13 @@ class SerialPanel(tk.Frame):
                                    bg=theme.CARD, command=self._apply_control_lines)
         self.rts_check.pack(side="left", padx=(14, 0))
 
+        # 复位行：标签与其他行同宽保持对齐；按钮用 Mini 样式，给下拉留够显示空间
         row = self._field_row(parent, "复位")
+        ttk.Button(row, text="复位", style="Tiny.TButton", width=3,
+                   command=self._pulse_reset).pack(side="right")
         ttk.Combobox(row, textvariable=self.reset_mode_var, values=list(sp.RESET_MODES),
-                     state="readonly", width=9).pack(side="left", fill="x", expand=True)
-        RoundButton(row, text="复位", style="Secondary.TButton", width=3,
-                    command=self._pulse_reset).pack(side="left", padx=(5, 0))
+                     state="readonly", width=10).pack(side="left", fill="x",
+                                                     expand=True, padx=(0, 4))
 
     def _build_info(self, body: tk.Frame) -> None:
         """连接信息：收发计数 + 输出线/输入线电平 + 设备描述，填满侧栏下方空白。"""
@@ -875,6 +877,8 @@ class SerialPanel(tk.Frame):
                          ("reset_mode", self.reset_mode_var)):
             value = data.get(key)
             if isinstance(value, str) and value:
+                if key == "reset_mode":
+                    value = sp.RESET_ALIASES.get(value, value)
                 var.set(value)
 
     def shutdown(self) -> None:

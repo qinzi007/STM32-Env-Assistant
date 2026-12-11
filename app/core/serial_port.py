@@ -33,7 +33,10 @@ DATA_BITS = ["8", "7", "6", "5"]
 # 界面文字 -> pyserial 选项
 FLOW_MODES = {"无": "none", "RTS/CTS": "rtscts", "XON/XOFF": "xonxoff"}
 # 界面文字 -> 复位时拉低的控制线
-RESET_MODES = {"DTR 脉冲": "dtr", "RTS 脉冲": "rts", "DTR+RTS 脉冲": "both"}
+RESET_MODES = {"DTR": "dtr", "RTS": "rts", "DTR+RTS": "both"}
+
+# 旧版 profile 里存的是「DTR 脉冲」这种长文案，读回来时归一成短名
+RESET_ALIASES = {"DTR 脉冲": "DTR", "RTS 脉冲": "RTS", "DTR+RTS 脉冲": "DTR+RTS"}
 
 
 def available_ports() -> list[tuple[str, str]]:
