@@ -27,6 +27,7 @@ from app.ui.roundcard import RoundCard, scale_factor
 from app.ui.guidedialog import GuideDialog
 from app.ui.window import center_on_parent
 from app.ui.resources_page import ResourcesPage
+from app.ui.sources_page import SourcesPage
 from app.ui.serial_page import SerialPanel
 
 
@@ -115,7 +116,6 @@ class App(tk.Tk):
         self.cpp_std_var = tk.StringVar(value="C++17")
         self.backup_var = tk.BooleanVar(value=True)
         self.fix_name_var = tk.BooleanVar(value=True)
-        self.fix_sources_var = tk.BooleanVar(value=True)
         self.rebuild_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="就绪")
         self.proj_status_var = tk.StringVar(value="尚未选择工程")
@@ -209,6 +209,13 @@ class App(tk.Tk):
                 nav.set_active(self.nb.index("current"))
             except tk.TclError:
                 pass
+        page = getattr(self, "page_sources", None)
+        if page is not None:
+            try:
+                if self.nb.index("current") == self.nb.index(page):
+                    page.on_show()
+            except tk.TclError:
+                pass
         self._refresh_guide()
 
     def _build_notebook(self, parent: tk.Misc) -> None:
@@ -217,11 +224,13 @@ class App(tk.Tk):
 
         self.page_env = ScrollPage(self.nb)
         self.page_write = ScrollPage(self.nb)
+        self.page_sources = SourcesPage(self.nb, self.fonts, self._log, self._project)
         self.page_run = ScrollPage(self.nb)
         self.page_serial = SerialPanel(self.nb, self.fonts, self._log)
         self.page_res = ResourcesPage(self.nb, self.fonts, self._log)
         self.nb.add(self.page_env, text="环境检测")
         self.nb.add(self.page_write, text="写入选项")
+        self.nb.add(self.page_sources, text="源文件收录")
         self.nb.add(self.page_run, text="编译烧录")
         self.nb.add(self.page_serial, text="串口助手")
         self.nb.add(self.page_res, text="资源下载")
@@ -436,8 +445,6 @@ class App(tk.Tk):
         body = self._card(cols, "高级修复与写入", grid=(1, 1))
         self._check(body, "修正 CMAKE_PROJECT_NAME 与目录名不一致",
                     self.fix_name_var).pack(anchor="w", pady=1)
-        self._check(body, "收录自定义源文件与头文件目录（含子文件夹）",
-                    self.fix_sources_var).pack(anchor="w", pady=1)
         self._check(body, "修改前备份原文件到 .stm32-env-backups/",
                     self.backup_var).pack(anchor="w", pady=1)
         g = tk.Frame(body, bg=theme.CARD)
@@ -1262,10 +1269,10 @@ class App(tk.Tk):
              "tag": "写入选项", "tab": 1},
             {"key": "run", "title": "编译烧录",
              "desc": "点「编译 + 烧录」，结果看下方",
-             "tag": "去执行", "tab": 2},
+             "tag": "去执行", "tab": 3},
             {"key": "serial", "title": "串口输出",
              "desc": "打开串口看 printf 打印",
-             "tag": "串口助手", "tab": 3},
+             "tag": "串口助手", "tab": 4},
         ]
 
     def _jump_step(self, step: dict) -> None:
@@ -1374,7 +1381,6 @@ class App(tk.Tk):
             cpp_std=self.cpp_std_var.get() if cpp_mode != "c" else "",
             backup=self.backup_var.get(),
             fix_name=self.fix_name_var.get(),
-            fix_sources=self.fix_sources_var.get(),
             has_presets=info["has_presets"],
         )
 
@@ -1639,10 +1645,10 @@ class App(tk.Tk):
             "cpp_std": self.cpp_std_var.get(),
             "backup": self.backup_var.get(),
             "fix_name": self.fix_name_var.get(),
-            "fix_sources": self.fix_sources_var.get(),
             "serial": self.page_serial.get_state(),
             "download_dir": self.page_res.dir_var.get(),
             "tab": self.nb.index(self.nb.select()),
+            "tab_count": len(self.nb.tabs()),
             "window": self._window_geometry(),
         })
 
@@ -1691,8 +1697,7 @@ class App(tk.Tk):
                 var.set(value)
         for var, key in ((self.format_save_var, "format_save"),
                          (self.backup_var, "backup"),
-                         (self.fix_name_var, "fix_name"),
-                         (self.fix_sources_var, "fix_sources")):
+                         (self.fix_name_var, "fix_name")):
             if key in data:
                 var.set(bool(data[key]))
 
@@ -1711,8 +1716,11 @@ class App(tk.Tk):
 
         self._sync_cpp_std()
         tab = data.get("tab")
-        if isinstance(tab, int) and 0 <= tab < len(self.nb.tabs()):
-            self.nb.select(tab)
+        if isinstance(tab, int):
+            if data.get("tab_count") != len(self.nb.tabs()):
+                tab = {2: 3, 3: 4, 4: 5}.get(tab, tab)   # 旧版无「源文件收录」页
+            if 0 <= tab < len(self.nb.tabs()):
+                self.nb.select(tab)
         if self.project_var.get() and self._project():
             self.after(200, self.on_detect)
 

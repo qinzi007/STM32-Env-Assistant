@@ -14,6 +14,7 @@ from app.ui.roundcard import scale_factor
 ITEMS: list[tuple[str, str]] = [
     ("环境检测", "scan"),
     ("写入选项", "sliders"),
+    ("源文件收录", "files"),
     ("编译烧录", "chip"),
     ("串口助手", "terminal"),
     ("资源下载", "download"),
@@ -67,6 +68,16 @@ class NavIcon(tk.Canvas):
                                  capstyle="round")
             self.create_oval(s(4.5), s(2.6), s(8), s(7.4), fill=c, outline=c)
             self.create_oval(s(10), s(10.6), s(13.5), s(15.4), fill=c, outline=c)
+        elif name == "files":
+            # 文档 + 折角 + 两条正文线
+            self.create_line(s(4.5), s(2.5), s(10.5), s(2.5), s(14), s(6),
+                             s(14), s(15.5), s(4.5), s(15.5), s(4.5), s(2.5),
+                             fill=c, width=w, joinstyle="round")
+            self.create_line(s(10.5), s(2.5), s(10.5), s(6), s(14), s(6),
+                             fill=c, width=w, joinstyle="round")
+            for y in (9.2, 12.2):
+                self.create_line(s(6.8), s(y), s(11.8), s(y), fill=c, width=w,
+                                 capstyle="round")
         elif name == "chip":
             self.create_rectangle(s(3.5), s(3.5), s(14.5), s(14.5), outline=c, width=w)
             self.create_rectangle(s(6.5), s(6.5), s(11.5), s(11.5), outline=c, width=w)

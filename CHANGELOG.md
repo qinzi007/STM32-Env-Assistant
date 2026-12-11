@@ -1,9 +1,16 @@
 # 更新记录
 
-当前版本：**v2.11**
+当前版本：**v2.12**
 
 > 本文件由 `tools/gen_changelog.py` 从 `app/core/changelog.py` 生成，
 > 请改前者，再运行 `py tools/gen_changelog.py`。
+
+## v2.12 — 2026-12-11
+
+- 源文件收录独立成页（左侧导航第 3 项）：扫描 → 列表（类型/路径/说明）→ 一键收录，双击打开文件
+- 「执行配置」不再改动 target_sources / target_include_directories，只改工程名、编译模式与 VS Code 配置
+- 「写入选项」的高级修复卡去掉对应勾选项；旧 profile 里的 fix_sources 自动忽略
+- 旧 profile 记录的页签序号自动后移一位，升级后仍打开上次那一页
 
 ## v2.11 — 2026-12-11
 

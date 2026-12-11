@@ -14,6 +14,16 @@ from app import __version__
 # 新版本放最前面；每次更新加一条
 CHANGELOG: list[dict] = [
     {
+        "version": "2.12",
+        "date": "2026-12-11",
+        "items": [
+            "源文件收录独立成页（左侧导航第 3 项）：扫描 → 列表（类型/路径/说明）→ 一键收录，双击打开文件",
+            "「执行配置」不再改动 target_sources / target_include_directories，只改工程名、编译模式与 VS Code 配置",
+            "「写入选项」的高级修复卡去掉对应勾选项；旧 profile 里的 fix_sources 自动忽略",
+            "旧 profile 记录的页签序号自动后移一位，升级后仍打开上次那一页",
+        ],
+    },
+    {
         "version": "2.11",
         "date": "2026-12-11",
         "items": [

@@ -30,7 +30,7 @@ def main() -> int:
     app.attributes("-topmost", True)
 
     def go() -> None:
-        app.nb.select(3)
+        app.nb.select(4)
         if app._log_expanded:      # 截图用收纳态，页面更完整
             app._toggle_log()
         panel = app.page_serial

@@ -66,7 +66,7 @@ class Config:
     cpp_std: str = "C++17"
     backup: bool = True
     fix_name: bool = True
-    fix_sources: bool = True
+    fix_sources: bool = False
     has_presets: bool = False
 
     @property
@@ -555,28 +555,30 @@ def plan_actions(cfg: Config) -> list[str]:
     lines.append(f"固件：build/Debug/{elf_name}")
     lines.append("")
 
+    steps: list[str] = []
     if cfg.backup:
-        lines.append("① 备份将修改的文件到 .stm32-env-backups/<时间戳>/")
+        steps.append("备份将修改的文件到 .stm32-env-backups/<时间戳>/")
     if cfg.build_mode == "backup_delete":
-        lines.append("② 备份 build 中的 ELF/HEX/BIN 后删除 build 目录")
+        steps.append("备份 build 中的 ELF/HEX/BIN 后删除 build 目录")
     elif cfg.build_mode == "delete":
-        lines.append("② 直接删除 build 目录（不可恢复）")
+        steps.append("直接删除 build 目录（不可恢复）")
     else:
-        lines.append("② 保留 build 目录")
+        steps.append("保留 build 目录")
 
     if cfg.fix_name:
         cur, want, needed = detect.check_project_name(p)
-        lines.append(
-            f"③ 工程名：{cur} → {want}" if needed else "③ 工程名：无需修正"
-        )
+        steps.append(f"工程名：{cur} → {want}" if needed else "工程名：无需修正")
     if cfg.fix_sources:
-        lines.extend(sources.report(p, "④ "))
+        steps.extend(x[2:] if x[:2] == "④ " else x for x in sources.report(p))
 
     mode_text = {"c": "纯 C 环境", "cpp_bare": "裸机 C++ 环境", "cpp_app": "应用层 C++ 环境"}
-    lines.append(f"⑤ CMakeLists 编译模式：{mode_text.get(cfg.cpp_mode, cfg.cpp_mode)}"
+    steps.append(f"CMakeLists 编译模式：{mode_text.get(cfg.cpp_mode, cfg.cpp_mode)}"
                  + (f"（{cfg.cpp_std}）" if cfg.cpp_mode != "c" else ""))
-    lines.append("⑥ 写入 .vscode/tasks.json、.vscode/settings.json"
+    steps.append("写入 .vscode/tasks.json、.vscode/settings.json"
                  + ("、.clang-format" if cfg.clang_style != "skip" else ""))
+    marks = "①②③④⑤⑥⑦⑧⑨"
+    lines.extend(f"{marks[i] if i < len(marks) else '·'} {text}"
+                 for i, text in enumerate(steps))
     return lines
 
 

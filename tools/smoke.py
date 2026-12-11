@@ -43,8 +43,8 @@ def main() -> int:
         checks = [
             ("窗口标题带版本", ver in app.title()),
             ("版本徽章带版本", app.version_badge.cget("text") == f"v{ver}"),
-            ("页签数为 5", len(app.nb.tabs()) == 5),
-            ("导航项数为 5", app.nav.count() == 5),
+            ("页签数为 6", len(app.nb.tabs()) == 6),
+            ("导航项数为 6", app.nav.count() == 6),
             ("导航高亮与当前页一致",
              app.nav.items[app.nb.index("current")]._active
              and sum(1 for i in app.nav.items if i._active) == 1),
@@ -64,15 +64,15 @@ def main() -> int:
             ok &= cond
 
         # 左导航与 Notebook 双向同步
-        app.nav.items[3]._on_click()
+        app.nav.items[4]._on_click()
         app.update()
-        nav_to_tab = app.nb.index("current") == 3 and app.nav.items[3]._active
+        nav_to_tab = app.nb.index("current") == 4 and app.nav.items[4]._active
         print(("  PASS  " if nav_to_tab else "  FAIL  ") + "点导航切到串口页")
         ok &= nav_to_tab
 
         app.nb.select(1)
         app.update()
-        tab_to_nav = app.nav.items[1]._active and not app.nav.items[3]._active
+        tab_to_nav = app.nav.items[1]._active and not app.nav.items[4]._active
         print(("  PASS  " if tab_to_nav else "  FAIL  ") + "切页后导航高亮同步")
         ok &= tab_to_nav
         app.nb.select(0)
@@ -175,7 +175,7 @@ def main() -> int:
         except tk.TclError:
             closed = True
         guide_checks.append(("点「编译烧录」关闭弹窗并跳到第 3 页",
-                             closed and app.nb.index(app.nb.select()) == 2))
+                             closed and app.nb.index(app.nb.select()) == 3))
         app.nb.select(0)
         app.update()
         for name, cond in guide_checks:
@@ -205,6 +205,32 @@ def main() -> int:
         top = (proj / "CMakeLists.txt").read_text(encoding="utf-8")
         ok &= "CXX_STANDARD 20" in top
         print(("  PASS  " if "CXX_STANDARD 20" in top else "  FAIL  ") + "C++20 已写入 CMakeLists")
+
+        # 源文件收录是独立功能：执行配置不碰，只有这一页会改
+        src_page = app.page_sources
+        app.nb.select(2)
+        app.update()
+        src_page.scan(force=True)
+        app.update()
+        rows = src_page.tree.get_children()
+        paths = {src_page.tree.item(r, "values")[1] for r in rows}
+        want = {"Core/Src/blink.c", "Core/Src/user_app.c", "Core/Inc"}
+        print(("  PASS  " if paths == want else "  FAIL  ")
+              + f"源文件页扫出 2 源文件 + 1 头目录（{sorted(paths)}）")
+        ok &= paths == want
+        src_page.apply()
+        app.update()
+        top2 = (proj / "CMakeLists.txt").read_text(encoding="utf-8")
+        src_ok = "Core/Src/blink.c" in top2 and "Core/Src/user_app.c" in top2
+        print(("  PASS  " if src_ok else "  FAIL  ") + "源文件页写入 CMakeLists")
+        ok &= src_ok
+        src_page.scan(force=True)
+        app.update()
+        clean_ok = not src_page.tree.get_children()
+        print(("  PASS  " if clean_ok else "  FAIL  ") + "收录后列表清空（幂等）")
+        ok &= clean_ok
+        app.nb.select(0)
+        app.update()
 
         # 串口页：构造 + 设置回填 + 串口枚举
         panel = app.page_serial
@@ -333,7 +359,7 @@ def main() -> int:
         app.update()
 
         # 资源页：已安装插件必须显示"已安装"且按钮禁用
-        app.nb.select(4)
+        app.nb.select(5)
         deadline = time.time() + 10
         while time.time() < deadline and app.page_res._installed_exts is None:
             app.update()
@@ -348,7 +374,7 @@ def main() -> int:
         ok &= disabled_ok
 
         # 本机检测页：等待扫描完成，检查行数与汇总
-        app.nb.select(4)
+        app.nb.select(5)
         app.page_res.nb.select(1)
         deadline = time.time() + 10
         while time.time() < deadline and app.page_res.page_health._scanning:
