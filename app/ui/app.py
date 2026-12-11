@@ -35,17 +35,11 @@ class App(tk.Tk):
         super().__init__()
         self._cleaned_old_copies = maintenance.cleanup_stale_copies()
         self.title(f"STM32 环境配置助手 v{__version__}")
-        # 高分屏上默认那套尺寸偏小：字体与自绘尺寸一起放 1.5 倍，窗口同步放大
-        try:
-            self.tk.call("tk", "scaling",
-                         float(self.tk.call("tk", "scaling")) * 1.5)
-        except Exception:
-            pass
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         # 默认按截图那套比例：约占屏宽 70%、屏高 78%
         w, h = min(1790, sw - 40), min(1220, sh - 80)
         self.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}")
-        self.minsize(min(1560, sw - 40), min(1000, sh - 80))
+        self.minsize(min(1280, sw - 40), min(780, sh - 80))
         self.fonts = theme.apply(self)
 
         self.log_queue: queue.Queue[tuple[str, str]] = queue.Queue()
