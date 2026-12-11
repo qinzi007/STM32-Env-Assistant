@@ -13,6 +13,7 @@ MUTED = "#6b7280"
 ACCENT = "#2563eb"
 ACCENT_DARK = "#1d4ed8"
 ACCENT_SOFT = "#eef4ff"
+HOVER = "#f4f6fb"
 GREEN = "#15803d"
 AMBER = "#b45309"
 RED = "#dc2626"
@@ -76,10 +77,15 @@ def apply(root: tk.Tk) -> dict:
     )
     style.map(
         "TNotebook.Tab",
-        background=[("selected", CARD), ("active", "#eceff5")],
+        background=[("selected", ACCENT_SOFT), ("active", HOVER)],
         foreground=[("selected", ACCENT), ("active", TEXT)],
         expand=[("selected", (0, 0, 0, 0))],
     )
+
+    # 左导航模式：顶级 Notebook 隐藏页签，只留内容区
+    style.layout("Nav.TNotebook.Tab", [])
+    style.configure("Nav.TNotebook", background=BG, borderwidth=0,
+                    tabmargins=(0, 0, 0, 0), padding=0)
 
     # 页内子页签（比顶级页签更紧凑）
     style.configure("Sub.TNotebook", background=BG, borderwidth=0, tabmargins=(0, 5, 0, 0))

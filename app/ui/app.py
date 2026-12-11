@@ -20,9 +20,10 @@ from app.ui.about import AboutDialog
 from app.ui.flatcheck import FlatCheck
 from app.ui.flatradio import FlatRadio
 from app.ui.iconbutton import IconButton
+from app.ui.navbar import NavBar
 from app.ui.format import short_path, tool_version
 from app.ui.roundbutton import RoundButton
-from app.ui.roundcard import RoundCard
+from app.ui.roundcard import RoundCard, scale_factor
 from app.ui.guidedialog import GuideDialog
 from app.ui.window import center_on_parent
 from app.ui.resources_page import ResourcesPage
@@ -35,9 +36,9 @@ class App(tk.Tk):
         self._cleaned_old_copies = maintenance.cleanup_stale_copies()
         self.title(f"STM32 环境配置助手 v{__version__}")
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        w, h = min(1180, sw - 40), min(980, sh - 80)
+        w, h = min(1440, sw - 60), min(985, sh - 90)
         self.geometry(f"{w}x{h}+{max(0, (sw - w) // 2)}+{max(0, (sh - h) // 2)}")
-        self.minsize(1040, 640)
+        self.minsize(1280, 780)
         self.fonts = theme.apply(self)
 
         self.log_queue: queue.Queue[tuple[str, str]] = queue.Queue()
@@ -126,11 +127,20 @@ class App(tk.Tk):
         self.rowconfigure(1, weight=1)
 
         self._build_header()
-        self._build_notebook()
+        self._build_body()
         self._build_log()
         self._build_footer()
 
+        self.bind("<Configure>", self._on_window_configure)
         self.cpp_mode_var.trace_add("write", lambda *_: self._sync_cpp_std())
+
+    def _on_window_configure(self, event) -> None:
+        """窗口拉矮时把日志压到 2 行，别让展开的日志吃掉主区。"""
+        if event.widget is not self or not getattr(self, "_log_expanded", False):
+            return
+        rows = 2 if event.height < 900 else 5
+        if int(self.log_text.cget("height")) != rows:
+            self.log_text.configure(height=rows)
 
     def _build_header(self) -> None:
         f = self.fonts["family"]
@@ -175,9 +185,34 @@ class App(tk.Tk):
 
         tk.Frame(head, bg=theme.BORDER, height=1).grid(row=1, column=0, sticky="ew")
 
-    def _build_notebook(self) -> None:
-        self.nb = ttk.Notebook(self)
-        self.nb.grid(row=1, column=0, sticky="nsew", padx=16, pady=(12, 0))
+    def _build_body(self) -> None:
+        """左导航 + 主区：导航固定宽度，内容区吃掉其余空间。"""
+        body = tk.Frame(self, bg=theme.BG)
+        body.grid(row=1, column=0, sticky="nsew", padx=16, pady=(12, 0))
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, minsize=int(round(160 * scale_factor(self))))
+        body.columnconfigure(2, weight=1)
+
+        self.nav = NavBar(body, self.fonts["family"], self._select_tab)
+        self.nav.grid(row=0, column=0, sticky="nsew")
+        tk.Frame(body, bg=theme.BORDER, width=1).grid(row=0, column=1, sticky="ns")
+        self._build_notebook(body)
+
+    def _select_tab(self, index: int) -> None:
+        self.nb.select(index)
+
+    def _on_tab_changed(self, _event=None) -> None:
+        nav = getattr(self, "nav", None)
+        if nav is not None:
+            try:
+                nav.set_active(self.nb.index("current"))
+            except tk.TclError:
+                pass
+        self._refresh_guide()
+
+    def _build_notebook(self, parent: tk.Misc) -> None:
+        self.nb = ttk.Notebook(parent, style="Nav.TNotebook")
+        self.nb.grid(row=0, column=2, sticky="nsew", padx=(16, 0))
 
         self.page_env = ScrollPage(self.nb)
         self.page_write = ScrollPage(self.nb)
@@ -193,7 +228,7 @@ class App(tk.Tk):
         self._build_env_page(self.page_env.inner)
         self._build_write_page(self.page_write.inner)
         self._build_run_page(self.page_run.inner)
-        self.nb.bind("<<NotebookTabChanged>>", lambda _e: self._refresh_guide())
+        self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
     # ------------------------------------------------------------ 卡片
 
@@ -688,6 +723,8 @@ class App(tk.Tk):
     def _toggle_log(self) -> None:
         self._log_expanded = not self._log_expanded
         if self._log_expanded:
+            # 矮窗口少给两行，别把主区挤没；高窗口保持 5 行
+            self.log_text.configure(height=2 if self.winfo_height() < 900 else 5)
             self.log_text_wrap.grid()
             self.log_text.see("end")
         else:
@@ -700,7 +737,8 @@ class App(tk.Tk):
         """引导类提示：写进「提示与日志」并自动展开，保证用户第一眼看到。"""
         for line in lines:
             self._log("hint", line)   # 走队列，与检测日志保持先后顺序
-        if not self._log_expanded:
+        # 矮窗口不自动展开，免得把主区挤到只剩一条
+        if not self._log_expanded and self.winfo_height() >= 880:
             self._toggle_log()
 
     def _sync_log_title(self) -> None:
@@ -1604,7 +1642,32 @@ class App(tk.Tk):
             "serial": self.page_serial.get_state(),
             "download_dir": self.page_res.dir_var.get(),
             "tab": self.nb.index(self.nb.select()),
+            "window": self._window_geometry(),
         })
+
+    def _window_geometry(self) -> str:
+        try:
+            return self.geometry()
+        except tk.TclError:
+            return ""
+
+    def _restore_window(self, value) -> None:
+        """恢复上次窗口大小与位置；跑到屏幕外或尺寸不合理就丢掉，回默认居中。"""
+        if not isinstance(value, str):
+            return
+        match = re.match(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", value.strip())
+        if not match:
+            return
+        w, h, x, y = (int(part) for part in match.groups())
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        if w < 1280 or h < 780 or w > sw or h > sh:
+            return
+        # 至少 40% 面积落在屏幕内，副屏拔掉后不会把窗口丢到看不见的地方
+        visible_w = max(0, min(x + w, sw) - max(x, 0))
+        visible_h = max(0, min(y + h, sh) - max(y, 0))
+        if visible_w * visible_h < w * h * 0.4:
+            return
+        self.geometry(f"{w}x{h}+{x}+{y}")
 
     def _restore_profile(self) -> None:
         data = profile.load()
@@ -1612,6 +1675,7 @@ class App(tk.Tk):
             self._sync_cpp_std()
             self.after(700, self.open_guide)   # 首次启动直接把教程弹出来
             return
+        self._restore_window(data.get("window"))
         mapping = [
             (self.project_var, "project"), (self.openocd_var, "openocd"),
             (self.device_var, "device"), (self.interface_var, "interface"),

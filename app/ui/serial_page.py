@@ -191,8 +191,9 @@ class SerialPanel(tk.Frame):
         bar = tk.Frame(parent, bg=theme.BG)
         bar.grid(row=1, column=0, sticky="ew", pady=(8, 6))
 
-        tk.Label(bar, text="格式", bg=theme.BG, fg=theme.MUTED,
-                 font=self.fonts["small"]).pack(side="left", padx=(2, 6))
+        self.fmt_label = tk.Label(bar, text="格式", bg=theme.BG, fg=theme.MUTED,
+                                  font=self.fonts["small"])
+        self.fmt_label.pack(side="left", padx=(2, 6))
         FlatRadio(bar, "文本", self.hex_mode, False, font=self.fonts["small"], width=4,
                   bg=theme.BG, command=self._refresh_format).pack(side="left")
         FlatRadio(bar, "HEX", self.hex_mode, True, font=self.fonts["small"], width=4,
@@ -216,7 +217,7 @@ class SerialPanel(tk.Frame):
 
     def _fit_input(self, event) -> None:
         """窄窗口先把「次数」整组收起，保证发送按钮和 CRLF 不被挤掉。"""
-        narrow = event.width < 620
+        narrow = event.width < 700
         shown = bool(self.times_box.winfo_manager())
         if narrow and shown:
             self.times_box.pack_forget()
@@ -224,13 +225,20 @@ class SerialPanel(tk.Frame):
             self.times_box.pack(side="left")
 
     def _fit_bar(self, event) -> None:
-        """窄窗口先收起 Rx/Tx 计数，保证「自动滚动 / 时间戳」不被挤出。"""
-        narrow = event.width < 760
+        """窄窗口依次收起 Rx/Tx 计数、「格式」标签，保证复选框与按钮不被挤出。"""
+        narrow = event.width < 820
         shown = bool(self.count_label.winfo_manager())
         if narrow and shown:
             self.count_label.pack_forget()
         elif not narrow and not shown:
             self.count_label.pack(side="left", padx=(12, 0))
+
+        tight = event.width < 700
+        tag_shown = bool(self.fmt_label.winfo_manager())
+        if tight and tag_shown:
+            self.fmt_label.pack_forget()
+        elif not tight and not tag_shown:
+            self.fmt_label.pack(side="left", padx=(2, 6))
 
     def _build_input(self, parent: tk.Frame) -> None:
         card = RoundCard(parent, radius=12)

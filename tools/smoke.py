@@ -44,6 +44,11 @@ def main() -> int:
             ("窗口标题带版本", ver in app.title()),
             ("版本徽章带版本", app.version_badge.cget("text") == f"v{ver}"),
             ("页签数为 5", len(app.nb.tabs()) == 5),
+            ("导航项数为 5", app.nav.count() == 5),
+            ("导航高亮与当前页一致",
+             app.nav.items[app.nb.index("current")]._active
+             and sum(1 for i in app.nav.items if i._active) == 1),
+            ("导航宽度随 DPI", app.nav.winfo_width() >= 180),
             ("页签名不含序号",
              not any(ch in t for t in (app.nb.tab(x, "text") for x in app.nb.tabs())
                      for ch in "①②③④⑤")),
@@ -57,6 +62,21 @@ def main() -> int:
         for name, cond in checks:
             print(("  PASS  " if cond else "  FAIL  ") + name)
             ok &= cond
+
+        # 左导航与 Notebook 双向同步
+        app.nav.items[3]._on_click()
+        app.update()
+        nav_to_tab = app.nb.index("current") == 3 and app.nav.items[3]._active
+        print(("  PASS  " if nav_to_tab else "  FAIL  ") + "点导航切到串口页")
+        ok &= nav_to_tab
+
+        app.nb.select(1)
+        app.update()
+        tab_to_nav = app.nav.items[1]._active and not app.nav.items[3]._active
+        print(("  PASS  " if tab_to_nav else "  FAIL  ") + "切页后导航高亮同步")
+        ok &= tab_to_nav
+        app.nb.select(0)
+        app.update()
 
         # 日志标题栏：摘要不能带重复分隔符，按钮等宽，收纳图标随 DPI 放大
         if app._log_expanded:      # 添加工程后会自动展开，这里先收起来测折叠态摘要
