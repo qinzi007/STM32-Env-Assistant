@@ -89,8 +89,9 @@ def main() -> int:
     print("\n[1] 清单完整性")
     keys = [r.key for r in rc.CATALOG]
     check("key 唯一", len(keys) == len(set(keys)))
-    check("覆盖 3 类", {r.category for r in rc.CATALOG} == {"官方安装包",
-                                                            "VS Code 插件", "工具链"})
+    check("覆盖 4 类", {r.category for r in rc.CATALOG} == {"官方安装包",
+                                                            "VS Code 插件", "工具链",
+                                                            "在线工具"})
     check("所有链接是 https",
           all(r.url.startswith("https://") for r in rc.CATALOG if r.url))
     check("下载项都有文件名",
@@ -103,6 +104,11 @@ def main() -> int:
           str([r.key for r in rc.DOWNLOADS]))
     check("工具清单 3 项", len(rc.TOOLS) == 3 and all(r.kind == "tool" for r in rc.TOOLS))
     check("两份合起来等于全量清单", len(rc.DOWNLOADS) + len(rc.TOOLS) == len(rc.CATALOG))
+    led = {r.key: r for r in rc.CATALOG}.get("tool-ledfont")
+    check("LED 字模助手是浏览器直达",
+          led is not None and led.kind == "browser"
+          and led.web_url == "https://led.baud-dance.com/",
+          str(led.web_url if led else "缺失"))
 
     print("\n[2] 本机状态判定")
     st = rc.LocalState()

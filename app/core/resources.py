@@ -96,6 +96,14 @@ DOWNLOADS: list[Resource] = [
         url="https://marketplace.visualstudio.com/items?itemName="
             "spencerwmiles.vscode-task-buttons",
     ),
+    Resource(
+        key="tool-ledfont",
+        name="LED 字模助手（波特律动）",
+        category="在线工具",
+        desc="在线取模：汉字/图形一键转 C 数组，免安装",
+        kind="browser",
+        url="https://led.baud-dance.com/",
+    ),
 ]
 
 
@@ -322,7 +330,7 @@ class LocalState:
             return ("已安装", "ok") if self.code else ("未安装", "miss")
         if res.kind == "download":
             return "可下载", "na"
-        if res.kind == "netdisk":
+        if res.kind in ("netdisk", "browser"):
             return "浏览器打开", "na"
         return "官网打开", "na"
 
