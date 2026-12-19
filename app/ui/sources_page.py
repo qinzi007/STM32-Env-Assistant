@@ -52,7 +52,6 @@ class SourcesPage(tk.Frame):
 
         head = tk.Frame(inner, bg=theme.CARD)
         head.pack(fill="x")
-        tk.Frame(head, bg=theme.ACCENT, width=3, height=15).pack(side="left", padx=(0, 8))
         tk.Label(head, text="源文件收录", bg=theme.CARD, fg=theme.TEXT,
                  font=(f, 10, "bold")).pack(side="left")
         RoundButton(head, text="打开 CMakeLists", style="Secondary.TButton",
@@ -98,7 +97,7 @@ class SourcesPage(tk.Frame):
         self.sb.grid(row=0, column=1, sticky="ns")
         self.tree.configure(yscrollcommand=self.sb.set)
         self.tree.tag_configure("src", foreground=theme.TEXT)
-        self.tree.tag_configure("inc", foreground=theme.ACCENT)
+        self.tree.tag_configure("inc", foreground=theme.CYAN)
         self.tree.tag_configure("warn", foreground=theme.AMBER)
         self.tree.tag_configure("stale", foreground=theme.MUTED)
         self.tree.bind("<Double-1>", self._open_row)

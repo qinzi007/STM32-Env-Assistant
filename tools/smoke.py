@@ -19,6 +19,7 @@ _enable_dpi_awareness()
 from app.ui.app import App  # noqa: E402
 from app.ui.roundbutton import RoundButton  # noqa: E402
 from app.core import detect, writers  # noqa: E402
+from app.core import serial_port as sp  # noqa: E402
 from tests.test_core import build_fake_openocd, build_fixture  # noqa: E402
 from tests.test_resources import serve
 from tests.test_serial import install_fake_serial  # noqa: E402
@@ -232,130 +233,229 @@ def main() -> int:
         app.nb.select(0)
         app.update()
 
-        # 串口页：构造 + 设置回填 + 串口枚举
-        panel = app.page_serial
-        panel.set_state({"port": "COM3", "baud": "9600"})
-        state = panel.get_state()
-        ok &= state["port"] == "COM3" and state["baud"] == "9600"
-        print(("  PASS  " if state["port"] == "COM3" else "  FAIL  ") + "串口设置存取")
-        ports = panel.port_box.cget("values")
-        print("  检测到串口:", list(ports))
-        ok &= len(ports) >= 0
-
-        # 串口页：假串口跑一遍「默认换行 / 按行拆气泡 / 半行静默成条」
+        # 串口页：三栏新布局（假串口设备列表，避免 1.2s 轮询把测试端口判成拔出）
         install_fake_serial()
+        _real_available = sp.available_ports
+        sp.available_ports = lambda: [("COM7", "Fake Serial"), ("COM3", "Fake Serial")]
+        panel = app.page_serial
+        panel.set_state({"port": "COM3", "baud": "9600", "recv_hex": False,
+                         "send_hex": False})
+        state = panel.get_state()
+        state_ok = state["port"] == "COM3" and state["baud"] == "9600"
+        print(("  PASS  " if state_ok else "  FAIL  ") + "串口设置存取")
+        ok &= state_ok
+
+        layout_ok = (panel.side.winfo_width() > 100 and panel.center.winfo_width() > 100
+                     and panel.quick_panel.winfo_width() > 100
+                     and len(panel.quick_panel.cards) == 5
+                     and panel.statusbar.tag_lbl.cget("text") == "等待连接"
+                     and bool(panel.log_view.empty.place_info()))
+        print(("  PASS  " if layout_ok else "  FAIL  ") + "串口三栏骨架 + 空态 + 5 张快捷卡片")
+        ok &= layout_ok
+
+        # 收发 HEX 两个开关互相独立
+        panel.recv_chip.invoke()
+        app.update()
+        independent_ok = (panel.recv_hex.get() is True and panel.send_hex.get() is False
+                          and panel.recv_chip.cget("active") is True
+                          and panel.send_chip.cget("active") is False)
+        print(("  PASS  " if independent_ok else "  FAIL  ") + "接收:HEX 开关独立翻转")
+        ok &= independent_ok
+        panel.recv_chip.invoke()
+        app.update()
+
+        # 打开串口 → 状态机 UI 同步
         panel.port_var.set("COM7")
         panel.baud_var.set("115200")
         panel.toggle_port()
         app.update()
+        open_ui_ok = (panel.link.is_open
+                      and panel.statusbar.tag_lbl.cget("text") == "已连接"
+                      and "关闭串口" in panel.primary_btn.cget("text")
+                      and panel.timer_chk._enabled is True
+                      and panel.quick_panel.cards[0].send_btn.cget("enabled") is True)
+        print(("  PASS  " if open_ui_ok else "  FAIL  ") + "打开串口后按钮/状态栏/快捷发送同步")
+        ok &= open_ui_ok
         fake = panel.link._ser
         fake.written.clear()
 
-        panel.send_text.delete("1.0", "end")
-        panel.send_text.insert("1.0", "AT")
+        # 默认换行 / 已有换行不重复补 / 空输入不发
+        panel.composer.set_text("AT")
+        app.update()
         panel.send_once()
         nl_ok = bytes(fake.written) == b"AT\r\n"
         print(("  PASS  " if nl_ok else "  FAIL  ")
               + f"发送默认补 CRLF（{bytes(fake.written)!r}）")
         ok &= nl_ok
-
         fake.written.clear()
-        panel.send_text.delete("1.0", "end")
-        panel.send_text.insert("1.0", "OK\r\n")
+        panel.composer.set_text("OK\r\n")
+        app.update()
         panel.send_once()
         once_ok = bytes(fake.written) == b"OK\r\n"
         print(("  PASS  " if once_ok else "  FAIL  ")
               + f"已有换行不重复补（{bytes(fake.written)!r}）")
         ok &= once_ok
-
         fake.written.clear()
-        panel.send_text.delete("1.0", "end")
+        panel.composer.set_text("")
+        app.update()
         panel.send_once()
         empty_ok = bytes(fake.written) == b""
         print(("  PASS  " if empty_ok else "  FAIL  ") + "空输入不发送")
         ok &= empty_ok
 
-        for _ in range(10):          # 先让前面几次发送的回环数据落完，避免串到断言里
+        for _ in range(8):
             app.update()
             time.sleep(0.03)
         panel._clear_recv()
-        panel._on_rx("第一行\r\n第二行\r\n".encode("utf-8"))
-        app.update()
-        texts = [m["text"] for m in panel._messages]
-        split_ok = texts[:2] == ["第一行", "第二行"] and all(
-            m["kind"] == "rx" for m in panel._messages[:2])
-        print(("  PASS  " if split_ok else "  FAIL  ") + f"接收按行拆气泡（{texts}）")
-        ok &= split_ok
+        fake.written.clear()
 
+        # 接收按行成行、半行静默吐出
+        panel._on_rx("line1\r\nline2\r\n".encode("utf-8"))
+        app.update()
+        rx_lines = [r["text"] for r in panel.log_view.records if r["kind"] == "rx"]
+        split_ok = rx_lines[:2] == ["line1", "line2"]
+        print(("  PASS  " if split_ok else "  FAIL  ") + f"接收按行成行（{rx_lines}）")
+        ok &= split_ok
         panel._on_rx(b"R0")
         time.sleep(0.25)
         panel._flush_partial()
         app.update()
-        texts = [m["text"] for m in panel._messages]
-        flush_ok = "R0" in texts
-        print(("  PASS  " if flush_ok else "  FAIL  ") + f"半行静默后单独成条（{texts}）")
+        rx_lines = [r["text"] for r in panel.log_view.records if r["kind"] == "rx"]
+        flush_ok = "R0" in rx_lines
+        print(("  PASS  " if flush_ok else "  FAIL  ") + f"半行静默后单独成行（{rx_lines}）")
         ok &= flush_ok
 
-        panel.send_text.delete("1.0", "end")
-        panel.send_text.insert("1.0", "PING")
+        # 发送后写入 TX 行
+        panel.composer.set_text("PING")
+        app.update()
         panel.send_once()
         app.update()
-        tx_ok = bool(panel._messages) and panel._messages[-1]["kind"] == "tx"
-        print(("  PASS  " if tx_ok else "  FAIL  ") + "发送后右侧出现 Tx 气泡")
+        tx_ok = (panel.log_view.records
+                 and panel.log_view.records[-1]["kind"] == "tx"
+                 and panel.log_view.records[-1]["text"] == "PING")
+        print(("  PASS  " if tx_ok else "  FAIL  ") + "发送后出现 TX 行")
         ok &= tx_ok
 
+        # 清屏 + 空态回归
         panel._clear_recv()
-        cleared = not panel._messages
-        print(("  PASS  " if cleared else "  FAIL  ") + "清空对话")
-        ok &= cleared
+        app.update()
+        cleared_ok = not panel.log_view.records and bool(panel.log_view.empty.place_info())
+        print(("  PASS  " if cleared_ok else "  FAIL  ") + "清屏后记录为空且空态出现")
+        ok &= cleared_ok
 
-        # 格式开关合一：一个开关同时管收发
-        panel.hex_mode.set(True)
-        panel._refresh_format()
-        chip_ok = panel.mode_chip.cget("text") == "HEX"
-        print(("  PASS  " if chip_ok else "  FAIL  ") + "切换 HEX 后输入区提示同步")
-        ok &= chip_ok
+        # 快捷命令：填入发送框（HEX 命令自动切发送格式）+ 直接发送
         fake.written.clear()
-        panel.send_text.delete("1.0", "end")
-        panel.send_text.insert("1.0", "41 42")
+        for _ in range(6):
+            app.update()
+            time.sleep(0.03)
+        panel._clear_recv()
+        fake.written.clear()
+        hex_cmd = next(c for c in panel.qc_data["groups"][0]["commands"]
+                       if c["mode"] == "hex")
+        panel._on_cmd_fill(hex_cmd)
+        app.update()
+        fill_ok = (panel.composer.get_text() == hex_cmd["payload"]
+                   and panel.send_hex.get() is True
+                   and panel.send_chip.cget("active") is True)
+        print(("  PASS  " if fill_ok else "  FAIL  ") + "快捷命令填入发送框并切到 HEX 发送")
+        ok &= fill_ok
         panel.send_once()
-        hex_tx_ok = bytes(fake.written) == b"AB"
+        hex_tx_ok = bytes(fake.written) == b"\x01\x02\x03\x04"
         print(("  PASS  " if hex_tx_ok else "  FAIL  ")
-              + f"HEX 模式发送（{bytes(fake.written)!r}）")
+              + f"HEX 发送（{bytes(fake.written)!r}）")
         ok &= hex_tx_ok
+        fake.written.clear()
+        text_cmd = next(c for c in panel.qc_data["groups"][0]["commands"]
+                        if c["mode"] == "text" and c["title"] == "重启模块")
+        panel._on_cmd_send(text_cmd)
+        cmd_ok = bytes(fake.written) == b"AT+RST\r\n"
+        print(("  PASS  " if cmd_ok else "  FAIL  ")
+              + f"快捷命令直接发送（{bytes(fake.written)!r}）")
+        ok &= cmd_ok
 
-        for _ in range(10):
+        # 接收 HEX 独立解码
+        panel.send_hex.set(False)
+        panel._refresh_format(reset_recv=False, quiet=True)
+        panel.recv_chip.invoke()
+        app.update()
+        for _ in range(6):
             app.update()
             time.sleep(0.03)
         panel._clear_recv()
         panel._on_rx(b"Hi")
         app.update()
-        hex_rx_ok = bool(panel._messages) and panel._messages[-1]["text"] == "48 69"
+        rx_last = [r for r in panel.log_view.records if r["kind"] == "rx"]
+        hex_rx_ok = bool(rx_last) and rx_last[-1]["text"] == "48 69"
         print(("  PASS  " if hex_rx_ok else "  FAIL  ")
-              + f"HEX 模式接收（{[m['text'] for m in panel._messages]}）")
+              + f"接收 HEX 解码（{[r['text'] for r in rx_last]}）")
         ok &= hex_rx_ok
-        panel.hex_mode.set(False)
-        panel._refresh_format()
-        panel.send_text.delete("1.0", "end")
-
-        # 微信风格气泡：收到白、发出绿，头像与三角都在
-        panel._clear_recv()
-        panel._add_message("rx", "PONG")
-        panel._add_message("tx", "PING")
+        panel.recv_chip.invoke()
         app.update()
-        shapes = [(panel.chat.type(i), panel.chat.itemcget(i, "fill"))
-                  for i in panel.chat.find_all()]
-        fills = {fill for kind, fill in shapes if kind == "polygon"}
-        texts = [panel.chat.itemcget(i, "text") for i in panel.chat.find_all()
-                 if panel.chat.type(i) == "text"]
-        wx_ok = ("#ffffff" in fills and "#95ec69" in fills
-                 and "板" in texts and "我" in texts)
-        print(("  PASS  " if wx_ok else "  FAIL  ")
-              + f"微信气泡（白底/绿底/头像 {'齐全' if wx_ok else fills}）")
-        ok &= wx_ok
-        panel._clear_recv()
 
+        # 搜索高亮
+        panel._clear_recv()
+        panel.log_view.append("rx", "hello world")
+        panel._on_search_change("hello")
+        app.update()
+        search_ok = panel.log_view.hit_count == 1 and "搜索" in panel.statusbar.msg_lbl.cget("text")
+        print(("  PASS  " if search_ok else "  FAIL  ") + "搜索高亮命中")
+        ok &= search_ok
+        panel._on_search_change("")
+        app.update()
+
+        # 状态持久化与显示项生效
+        panel.set_state({"recv_hex": True, "send_hex": False, "autoscroll": False,
+                         "newline": False, "timestamp": False, "interval": "500",
+                         "times": "2"})
+        app.update()
+        st2 = panel.get_state()
+        persist_ok = (st2["recv_hex"] is True and st2["send_hex"] is False
+                      and st2["autoscroll"] is False and st2["newline"] is False
+                      and st2["interval"] == "500" and st2["times"] == "2"
+                      and panel.auto_chip.cget("variant") == "light")
+        print(("  PASS  " if persist_ok else "  FAIL  ") + "显示/发送选项存取与芯片同步")
+        ok &= persist_ok
+        panel.set_state({"recv_hex": False, "autoscroll": True, "newline": True,
+                         "timestamp": True})
+        app.update()
+
+        # 高级设置弹窗可开可关
+        panel._open_advanced()
+        app.update()
+        adv_ok = (panel._adv_dialog is not None
+                  and "连接信息" in panel._adv_info_lbl.cget("text"))
+        panel._close_advanced()
+        app.update()
+        print(("  PASS  " if adv_ok else "  FAIL  ") + "高级设置弹窗打开/关闭")
+        ok &= adv_ok
+
+        # 右栏显隐切换
+        panel._toggle_right()
+        app.update()
+        hide_ok = not panel.quick_panel.winfo_manager() and not panel.quick_head.winfo_manager()
+        panel._toggle_right()
+        app.update()
+        show_ok = bool(panel.quick_panel.winfo_manager()) and bool(panel.quick_head.winfo_manager())
+        print(("  PASS  " if (hide_ok and show_ok) else "  FAIL  ") + "右侧快捷输入栏显隐")
+        ok &= hide_ok and show_ok
+
+        # 元信息计数更新
+        counts_ok = panel.tx_lbl.cget("text") != "Tx: 0 Bytes"
+        print(("  PASS  " if counts_ok else "  FAIL  ")
+              + f"元信息计数刷新（{panel.tx_lbl.cget('text')} / {panel.rx_lbl.cget('text')}）")
+        ok &= counts_ok
+
+        # 关闭串口 → UI 回退
         panel.toggle_port()
+        app.update()
+        close_ok = (not panel.link.is_open
+                    and panel.statusbar.tag_lbl.cget("text") == "已断开"
+                    and panel.send_btn.cget("enabled") is False
+                    and panel.timer_chk._enabled is False
+                    and panel.quick_panel.cards[0].send_btn.cget("enabled") is False)
+        print(("  PASS  " if close_ok else "  FAIL  ") + "关闭串口后按钮/状态栏回退")
+        ok &= close_ok
+        sp.available_ports = _real_available
         app.update()
 
         # 配置按钮随「环境检测」页走：页内可见，别的页看不到

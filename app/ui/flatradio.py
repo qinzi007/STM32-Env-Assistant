@@ -9,7 +9,7 @@ from app.ui.roundcard import scale_factor
 
 
 class FlatRadio(tk.Frame):
-    """空心圆环 / 实心圆点，点击整行选中；支持指定标签宽度做列对齐。"""
+    """蓝白配色单选：空心浅蓝圆环 / 蓝色圆环 + 蓝色实心圆点，点击整行选中。"""
 
     def __init__(self, master: tk.Misc, text: str, variable: tk.Variable, value: Any,
                  font: tuple[str, int] | str | None = None, width: int | None = None,
@@ -21,11 +21,11 @@ class FlatRadio(tk.Frame):
         self._bg = bg
         f = font or ("Microsoft YaHei UI", 10)
 
-        size = int(round(18 * scale_factor(master)))
+        size = int(round(16 * scale_factor(master)))
         self._size = size
         self.dot = tk.Canvas(self, width=size, height=size, bg=bg,
                              highlightthickness=0, bd=0, cursor="hand2")
-        self.dot.pack(side="left", padx=(0, 2))
+        self.dot.pack(side="left", padx=(0, 3))
         self.label = tk.Label(self, text=text, font=f, bg=bg, fg=theme.TEXT,
                               anchor="w", justify="left")
         if width:
@@ -34,7 +34,14 @@ class FlatRadio(tk.Frame):
 
         for widget in (self, self.dot, self.label):
             widget.bind("<Button-1>", self._select)
+        self.dot.bind("<Enter>", lambda _e: self._hover(True))
+        self.dot.bind("<Leave>", lambda _e: self._hover(False))
+        self._hovering = False
         self.var.trace_add("write", self._sync)
+        self._sync()
+
+    def _hover(self, on: bool) -> None:
+        self._hovering = bool(on)
         self._sync()
 
     def _select(self, _event: tk.Event | None = None) -> None:
@@ -46,8 +53,8 @@ class FlatRadio(tk.Frame):
     def _sync(self, *_args: Any) -> None:
         on = self.var.get() == self.value
         s = self._size
-        pad = max(1, s // 9)
-        ring = max(1, int(round(s / 12)))
+        pad = max(1, int(round(s * 0.10)))
+        ring = max(1, int(round(s * 0.088)))
         self.dot.delete("all")
         if on:
             self.dot.create_oval(pad, pad, s - pad, s - pad, outline=theme.ACCENT,
@@ -55,8 +62,8 @@ class FlatRadio(tk.Frame):
             inner = s * 0.30
             self.dot.create_oval(inner, inner, s - inner, s - inner,
                                  fill=theme.ACCENT, outline="")
-            self.label.configure(fg=theme.TEXT)
         else:
-            self.dot.create_oval(pad, pad, s - pad, s - pad, outline="#c3cad6",
+            edge = "#9fb3d1" if self._hovering else "#c3cad6"
+            self.dot.create_oval(pad, pad, s - pad, s - pad, outline=edge,
                                  width=ring, fill=self._bg)
-            self.label.configure(fg=theme.MUTED)
+        self.label.configure(fg=theme.TEXT)

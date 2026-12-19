@@ -1,22 +1,56 @@
-"""浅色主题：配色常量 + ttk 样式（clam 基底）。"""
+"""浅色主题（蓝白配色）：蓝色强调 + 白色卡片 + 浅蓝灰底。
+
+只维护这一处色板：外壳、各页面、弹窗都引用这里的常量，换肤改这里即可。
+"""
 from __future__ import annotations
 
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
-BG = "#f5f7fa"
-CARD = "#ffffff"
-BORDER = "#e5e9f0"
+# ---- 表面与线条 ----
+BG = "#f5f7fa"            # 页面底 / 外壳底
+TOP_BAR = "#ffffff"       # 标题栏、状态条
+CARD = "#ffffff"          # 卡片、弹窗内容面
+CARD_SOFT = "#f7f9fc"     # 内嵌文本区、次级卡片
+SOFT = "#eef2f8"          # 分段底、轻填充
+FIELD_BG = "#ffffff"      # 下拉 / 字段底
+HOVER = "#f0f4fb"         # hover 填充
+BORDER = "#e5e9f0"        # 常规描边
+HAIRLINE = "#e5e9f0"      # 分隔线 / 顶栏底边
+LINE_SOFT = "#eef2f8"     # 更轻的内边
+
+# ---- 文字 ----
 TEXT = "#1f2937"
 MUTED = "#6b7280"
-ACCENT = "#2563eb"
+FAINT = "#9ca3af"
+DISABLED_FG = "#a5adba"
+
+# ---- 语义色 ----
+ACCENT = "#2563eb"        # 主强调：主按钮、选中态、勾选
 ACCENT_DARK = "#1d4ed8"
 ACCENT_SOFT = "#eef4ff"
-HOVER = "#f4f6fb"
+CYAN = "#2563eb"          # HEX 高亮（蓝白配色下与主色统一）
+CYAN_SOFT = "#eef4ff"
+CYAN_LINE = "#bfdbfe"
+BLUE = "#2563eb"          # 信息 / 当前步骤
+BLUE_DARK = "#1d4ed8"
 GREEN = "#15803d"
+GREEN_SOFT = "#e7f6ec"
 AMBER = "#b45309"
+AMBER_SOFT = "#fdf6e7"
 RED = "#dc2626"
+RED_SOFT = "#fff1f2"
+
+# ---- 串口页补充 ----
+DARK = "#2563eb"          # 强调 chip（蓝色填充）
+TEXT_SOFT = "#475569"     # 字段标签
+TEXT_2 = "#4b5563"        # 次级控件文字
+CHIP_OFF_BORDER = "#dfe6f1"
+DISABLED_BG = "#a8b6d6"   # 禁用主按钮
+SEND_BG = "#2563eb"
+SEND_BG_HOVER = "#1d4ed8"
+SEND_BG_PRESS = "#1e40af"
 
 FONT_FAMILY = "Microsoft YaHei UI"
 
@@ -52,15 +86,25 @@ def apply(root: tk.Tk) -> dict:
     root.configure(bg=BG)
     style.configure(".", background=BG, foreground=TEXT, font=(family, 10))
 
+    # 下拉列表走系统 Listbox，这里的 option 让配色与整体一致
+    try:
+        root.option_add("*TCombobox*Listbox.background", CARD)
+        root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        root.option_add("*TCombobox*Listbox.selectBackground", SOFT)
+        root.option_add("*TCombobox*Listbox.selectForeground", TEXT)
+        root.option_add("*TCombobox*Listbox.borderWidth", 0)
+    except tk.TclError:
+        pass
+
     style.configure("TFrame", background=BG)
     style.configure("Card.TFrame", background=CARD)
-    style.configure("Header.TFrame", background=CARD)
+    style.configure("Header.TFrame", background=TOP_BAR)
 
     style.configure("TLabel", background=BG, foreground=TEXT, font=(family, 10))
     style.configure("Card.TLabel", background=CARD, foreground=TEXT, font=(family, 10))
     style.configure("Muted.TLabel", background=BG, foreground=MUTED, font=(family, 9))
     style.configure("CardMuted.TLabel", background=CARD, foreground=MUTED, font=(family, 9))
-    style.configure("Title.TLabel", background=CARD, foreground=TEXT, font=(family, 17, "bold"))
+    style.configure("Title.TLabel", background=CARD, foreground=TEXT, font=(family, 13, "bold"))
     style.configure("Sub.TLabel", background=CARD, foreground=MUTED, font=(family, 9))
     style.configure("Section.TLabel", background=CARD, foreground=ACCENT, font=(family, 10, "bold"))
     style.configure("FieldLabel.TLabel", background=CARD, foreground=TEXT, font=(family, 9))
@@ -71,7 +115,7 @@ def apply(root: tk.Tk) -> dict:
         "TNotebook.Tab",
         background=BG,
         foreground=MUTED,
-        padding=(18, 9),
+        padding=(16, 8),
         borderwidth=0,
         font=(family, 10),
     )
@@ -93,7 +137,7 @@ def apply(root: tk.Tk) -> dict:
         "Sub.TNotebook.Tab",
         background=BG,
         foreground=MUTED,
-        padding=(12, 4),
+        padding=(12, 5),
         borderwidth=0,
         font=(family, 9),
     )
@@ -113,26 +157,30 @@ def apply(root: tk.Tk) -> dict:
         lightcolor=BORDER,
         darkcolor=BORDER,
         insertcolor=TEXT,
-        padding=6,
+        padding=7,
     )
     style.map("TEntry", bordercolor=[("focus", ACCENT)])
 
     style.configure(
         "TCombobox",
-        fieldbackground=CARD,
-        background=CARD,
+        fieldbackground=FIELD_BG,
+        background=FIELD_BG,
         foreground=TEXT,
         bordercolor=BORDER,
+        lightcolor=BORDER,
+        darkcolor=BORDER,
         arrowcolor=MUTED,
-        padding=5,
+        padding=6,
     )
     style.map(
         "TCombobox",
-        fieldbackground=[("readonly", CARD)],
+        fieldbackground=[("readonly", CARD), ("disabled", "#eef2f8")],
+        foreground=[("disabled", FAINT)],
         # 焦点时不再变蓝：避免下拉框看起来像"被选中/异常高亮"
         bordercolor=[("focus", BORDER)],
         selectbackground=[("readonly", CARD)],
         selectforeground=[("readonly", TEXT)],
+        background=[("active", HOVER)],
     )
 
     style.configure(
@@ -160,7 +208,7 @@ def apply(root: tk.Tk) -> dict:
         lightcolor="#edf1f8",
         darkcolor="#edf1f8",
         padding=(14, 7),
-        borderwidth=0,
+        borderwidth=1,
         font=(family, 10),
         relief="flat",
     )
@@ -177,8 +225,8 @@ def apply(root: tk.Tk) -> dict:
         bordercolor="#dbe2ee",
         lightcolor="#edf1f8",
         darkcolor="#edf1f8",
-        padding=(9, 4),
-        borderwidth=0,
+        padding=(10, 4),
+        borderwidth=1,
         font=(family, 9),
         relief="flat",
     )
@@ -192,7 +240,7 @@ def apply(root: tk.Tk) -> dict:
         "Tiny.TButton",
         background="#edf1f8", foreground="#33415c", bordercolor="#dbe2ee",
         lightcolor="#edf1f8", darkcolor="#edf1f8",
-        padding=(5, 3), borderwidth=0, font=(family, 9),
+        padding=(6, 3), borderwidth=1, font=(family, 9), relief="flat",
     )
     style.map(
         "Tiny.TButton",
@@ -210,7 +258,8 @@ def apply(root: tk.Tk) -> dict:
         font=(family, 10),
         relief="flat",
     )
-    style.map("Danger.TButton", background=[("active", "#ffe4e6")])
+    style.map("Danger.TButton", background=[("active", "#ffe4e6")],
+              foreground=[("disabled", "#e3a5ab")])
 
     for name in ("TRadiobutton", "TCheckbutton"):
         style.configure(name, background=CARD, foreground=TEXT, font=(family, 10), focuscolor=CARD)
@@ -230,7 +279,7 @@ def apply(root: tk.Tk) -> dict:
         fieldbackground=CARD,
         foreground=TEXT,
         borderwidth=0,
-        rowheight=29,
+        rowheight=31,
         font=(family, 10),
     )
     style.map(
@@ -238,7 +287,7 @@ def apply(root: tk.Tk) -> dict:
         background=[("selected", ACCENT_SOFT)],
         foreground=[("selected", TEXT)],
     )
-    style.configure("Dl.Treeview", rowheight=29)
+    style.configure("Dl.Treeview", rowheight=31)
 
     style.configure(
         "Treeview.Heading",
@@ -246,16 +295,18 @@ def apply(root: tk.Tk) -> dict:
         foreground="#33415c",
         relief="flat",
         borderwidth=0,
-        padding=(10, 7),
-        font=(family, 10, "bold"),
+        padding=(10, 8),
+        font=(family, 9, "bold"),
     )
     style.map("Treeview.Heading", background=[("active", "#e4eaf6")])
 
     style.configure("TSeparator", background=BORDER)
-    style.configure("Vertical.TScrollbar", background="#dbe0e9", troughcolor=BG,
-                    bordercolor=BG, arrowcolor=MUTED, borderwidth=0, arrowsize=11)
-    style.configure("Horizontal.TScrollbar", background="#dbe0e9", troughcolor=BG,
-                    bordercolor=BG, arrowcolor=MUTED, borderwidth=0, arrowsize=11)
+    style.configure("Vertical.TScrollbar", background="#dbe0e9", troughcolor=CARD,
+                    bordercolor=CARD, arrowcolor=MUTED, borderwidth=0, arrowsize=10,
+                    relief="flat")
+    style.configure("Horizontal.TScrollbar", background="#dbe0e9", troughcolor=CARD,
+                    bordercolor=CARD, arrowcolor=MUTED, borderwidth=0, arrowsize=10,
+                    relief="flat")
 
     return {
         "family": family,
@@ -264,4 +315,8 @@ def apply(root: tk.Tk) -> dict:
         "small": (family, 9),
         "body": (family, 10),
         "log": (mono, 9),
+        "h1": (family, 13, "bold"),
+        "h2": (family, 11, "bold"),
+        "h3": (family, 10, "bold"),
+        "tiny": (family, 8),
     }

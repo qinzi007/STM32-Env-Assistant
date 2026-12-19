@@ -12,32 +12,37 @@ from tkinter import font as tkfont
 from app.ui import theme
 from app.ui.roundcard import draw_round_rect, scale_factor
 
+# 蓝白配色：浅蓝底次按钮 + 蓝色实心主按钮；统一圆角矩形（radius 为 1x 设计稿圆角）
 # fill / hover / press / fg / border / disabled fill / disabled fg
 STYLES: dict[str, dict] = {
     "Primary.TButton": dict(
         fill=theme.ACCENT, hover=theme.ACCENT_DARK, press="#1a44c0",
         fg="#ffffff", border="", off_fill="#b9c6e4", off_fg="#f4f6fb",
-        padx=18, pady=7, size=10, bold=True),
+        padx=18, pady=7, size=10, bold=True, radius=9),
     "Secondary.TButton": dict(
         fill="#eef2f8", hover="#e3e9f4", press="#d7e0f0",
         fg="#33415c", border="#dfe6f1", off_fill="#f6f7fa", off_fg="#a5adba",
-        padx=14, pady=6, size=10, bold=False),
+        padx=14, pady=6, size=10, bold=False, radius=9),
     "Mini.TButton": dict(
         fill="#eef2f8", hover="#e3e9f4", press="#d7e0f0",
         fg="#33415c", border="#dfe6f1", off_fill="#f6f7fa", off_fg="#a5adba",
-        padx=11, pady=3, size=9, bold=False),
+        padx=10, pady=3, size=9, bold=False, radius=7),
+    "Tiny.TButton": dict(
+        fill="#eef2f8", hover="#e3e9f4", press="#d7e0f0",
+        fg="#33415c", border="#dfe6f1", off_fill="#f6f7fa", off_fg="#a5adba",
+        padx=6, pady=2, size=9, bold=False, radius=6),
     "Danger.TButton": dict(
         fill="#fff1f2", hover="#ffe4e6", press="#fecdd3",
         fg=theme.RED, border="#fecdd3", off_fill="#fdf5f6", off_fg="#e3a5ab",
-        padx=14, pady=6, size=10, bold=False),
+        padx=14, pady=6, size=10, bold=False, radius=9),
     "DangerSolid.TButton": dict(
         fill=theme.RED, hover="#b91c1c", press="#991b1b",
         fg="#ffffff", border="", off_fill="#f0b4b4", off_fg="#fff5f5",
-        padx=18, pady=6, size=10, bold=True),
+        padx=18, pady=6, size=10, bold=True, radius=9),
     "Wx.TButton": dict(
-        fill="#07c160", hover="#06ad56", press="#059b4c",
-        fg="#ffffff", border="", off_fill="#b7e6c9", off_fg="#f2fff7",
-        padx=20, pady=6, size=10, bold=True),
+        fill=theme.ACCENT, hover=theme.ACCENT_DARK, press="#1e40af",
+        fg="#ffffff", border="", off_fill="#b9c6e4", off_fg="#f4f6fb",
+        padx=20, pady=6, size=10, bold=True, radius=9),
 }
 
 _FAMILY_CACHE: dict[int, str] = {}
@@ -116,7 +121,8 @@ class RoundButton(tk.Canvas):
             return
         fill, fg, border = self._colors()
         self.delete("all")
-        draw_round_rect(self, 0, 0, w - 1, h - 1, h / 2, fill, border, 1)
+        radius = min(self._spec.get("radius", 9) * self._k, h / 2)
+        draw_round_rect(self, 0, 0, w - 1, h - 1, radius, fill, border, 1)
         self.create_text(w / 2, h / 2, text=self._label(), font=self._font,
                          fill=fg, anchor="center")
 

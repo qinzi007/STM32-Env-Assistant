@@ -54,7 +54,6 @@ class HealthPage(tk.Frame):
 
         head = tk.Frame(inner, bg=theme.CARD)
         head.pack(fill="x")
-        tk.Frame(head, bg=theme.ACCENT, width=3, height=15).pack(side="left", padx=(0, 8))
         tk.Label(head, text="本机检测", bg=theme.CARD, fg=theme.TEXT,
                  font=(f, 10, "bold")).pack(side="left")
         tk.Label(head, text="与工程无关，只看这台机器装了什么、装在哪",

@@ -22,3 +22,6 @@ tools/*.png
 # 编辑器
 .vscode/
 .idea/
+
+# 截图工具的媒体索引缓存
+*.miora

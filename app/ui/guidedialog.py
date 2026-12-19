@@ -38,7 +38,6 @@ class GuideDialog(tk.Toplevel):
 
         head = tk.Frame(wrap, bg=theme.CARD)
         head.grid(row=0, column=0, sticky="ew")
-        tk.Frame(head, bg=theme.ACCENT, width=3, height=17).pack(side="left", padx=(0, 8))
         tk.Label(head, text="从零开始", bg=theme.CARD, fg=theme.TEXT,
                  font=(f, 12, "bold")).pack(side="left")
         self.count_var = tk.StringVar(value="")

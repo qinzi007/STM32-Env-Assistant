@@ -23,7 +23,7 @@ from app.ui.iconbutton import IconButton
 from app.ui.navbar import NavBar
 from app.ui.format import short_path, tool_version
 from app.ui.roundbutton import RoundButton
-from app.ui.roundcard import RoundCard, scale_factor
+from app.ui.roundcard import RoundCard, draw_round_rect, scale_factor
 from app.ui.guidedialog import GuideDialog
 from app.ui.window import center_on_parent
 from app.ui.resources_page import ResourcesPage
@@ -143,35 +143,67 @@ class App(tk.Tk):
         if int(self.log_text.cget("height")) != rows:
             self.log_text.configure(height=rows)
 
+    def _draw_brand_tile(self, cv: tk.Canvas, size: int, k: float) -> None:
+        """左上角品牌小方块：蓝色圆角底 + 白色芯片线稿（纯装饰，不含功能）。"""
+        draw_round_rect(cv, 0, 0, size, size, size * 0.26, theme.ACCENT, theme.ACCENT, 1)
+        w = max(1, int(round(1.5 * k)))
+        c = "#ffffff"
+        cx = cy = size / 2.0
+        half = size * 0.17
+        cv.create_rectangle(cx - half, cy - half * 0.82, cx + half, cy + half * 0.82,
+                            outline=c, width=w)
+        inner = half * 0.42
+        cv.create_rectangle(cx - inner, cy - inner, cx + inner, cy + inner,
+                            outline=c, width=w)
+        pin = size * 0.08
+        for off in (-half * 0.55, half * 0.55):
+            cv.create_line(cx + off, cy - half * 0.82, cx + off, cy - half * 0.82 - pin,
+                           fill=c, width=w, capstyle="round")
+            cv.create_line(cx + off, cy + half * 0.82, cx + off, cy + half * 0.82 + pin,
+                           fill=c, width=w, capstyle="round")
+            cv.create_line(cx - half, cy + off * 0.8, cx - half - pin, cy + off * 0.8,
+                           fill=c, width=w, capstyle="round")
+            cv.create_line(cx + half, cy + off * 0.8, cx + half + pin, cy + off * 0.8,
+                           fill=c, width=w, capstyle="round")
+
     def _build_header(self) -> None:
+        """顶栏：白底 + 细分割线；品牌块 / 标题 / 版本 / 副标题，第二行工程目录。"""
         f = self.fonts["family"]
-        head = tk.Frame(self, bg=theme.CARD)
+        k = scale_factor(self)
+        head = tk.Frame(self, bg=theme.TOP_BAR)
         head.grid(row=0, column=0, sticky="ew")
         head.columnconfigure(0, weight=1)
 
-        inner = tk.Frame(head, bg=theme.CARD)
-        inner.grid(row=0, column=0, sticky="ew", padx=20, pady=(12, 10))
+        inner = tk.Frame(head, bg=theme.TOP_BAR)
+        inner.grid(row=0, column=0, sticky="ew", padx=20, pady=(11, 9))
 
-        top = tk.Frame(inner, bg=theme.CARD)
+        top = tk.Frame(inner, bg=theme.TOP_BAR)
         top.pack(fill="x")
         self.guide_var = tk.StringVar(value="从零开始")
         self.btn_guide = RoundButton(top, textvariable=self.guide_var,
                                      style="Secondary.TButton", command=self.open_guide)
         self.btn_guide.pack(side="right")
-        tk.Label(top, text="STM32 环境配置助手", bg=theme.CARD, fg=theme.TEXT,
-                 font=(f, 17, "bold")).pack(side="left")
-        self.version_badge = tk.Label(top, text=f"v{__version__}", bg=theme.ACCENT_SOFT,
-                                     fg=theme.ACCENT, font=(f, 9), padx=8, pady=2,
-                                     cursor="hand2")
-        self.version_badge.pack(side="left", padx=(10, 0))
-        self.version_badge.bind("<Button-1>", lambda _e: self.on_about())
-        tk.Label(top, text="路径检测 · 缓存修复 · 源文件收录 · 一键编译烧录", bg=theme.CARD,
-                 fg=theme.MUTED, font=(f, 9)).pack(side="left", padx=14)
 
-        row = tk.Frame(inner, bg=theme.CARD)
-        row.pack(fill="x", pady=(12, 0))
-        tk.Label(row, text="工程目录", bg=theme.CARD, fg=theme.TEXT,
-                 font=(f, 9)).pack(side="left", padx=(0, 10))
+        tile_px = max(22, int(round(26 * k)))
+        tile = tk.Canvas(top, width=tile_px, height=tile_px, bg=theme.TOP_BAR,
+                         highlightthickness=0, bd=0)
+        tile.pack(side="left", padx=(0, 10))
+        self._draw_brand_tile(tile, tile_px, k)
+
+        tk.Label(top, text="STM32 环境配置助手", bg=theme.TOP_BAR, fg=theme.TEXT,
+                 font=self.fonts["h1"]).pack(side="left")
+        self.version_badge = tk.Label(top, text=f"v{__version__}", bg=theme.ACCENT_SOFT,
+                                     fg=theme.ACCENT, font=self.fonts["tiny"],
+                                     padx=7, pady=2, cursor="hand2")
+        self.version_badge.pack(side="left", padx=(9, 0))
+        self.version_badge.bind("<Button-1>", lambda _e: self.on_about())
+        tk.Label(top, text="路径检测 · 缓存修复 · 源文件收录 · 一键编译烧录", bg=theme.TOP_BAR,
+                 fg=theme.MUTED, font=self.fonts["small"]).pack(side="left", padx=(12, 0))
+
+        row = tk.Frame(inner, bg=theme.TOP_BAR)
+        row.pack(fill="x", pady=(10, 0))
+        tk.Label(row, text="工程目录", bg=theme.TOP_BAR, fg=theme.MUTED,
+                 font=self.fonts["small"]).pack(side="left", padx=(0, 10))
         entry = ttk.Entry(row, textvariable=self.project_var)
         entry.pack(side="left", fill="x", expand=True)
         entry.bind("<Return>", lambda _e: self.on_detect())
@@ -180,9 +212,9 @@ class App(tk.Tk):
         RoundButton(row, text="检测工程", style="Secondary.TButton",
                    command=self.on_detect).pack(side="left", padx=(6, 0))
 
-        self.proj_status = tk.Label(inner, textvariable=self.proj_status_var, bg=theme.CARD,
-                                    fg=theme.MUTED, font=(f, 9), anchor="w")
-        self.proj_status.pack(fill="x", pady=(8, 0))
+        self.proj_status = tk.Label(inner, textvariable=self.proj_status_var, bg=theme.TOP_BAR,
+                                    fg=theme.MUTED, font=self.fonts["small"], anchor="w")
+        self.proj_status.pack(fill="x", pady=(7, 0))
 
         tk.Frame(head, bg=theme.BORDER, height=1).grid(row=1, column=0, sticky="ew")
 
@@ -261,7 +293,6 @@ class App(tk.Tk):
 
         head = tk.Frame(inner, bg=theme.CARD)
         head.pack(fill="x")
-        tk.Frame(head, bg=theme.ACCENT, width=3, height=15).pack(side="left", padx=(0, 8))
         tk.Label(head, text=title, bg=theme.CARD, fg=theme.TEXT,
                  font=(f, 10, "bold")).pack(side="left")
         if subtitle:
@@ -620,7 +651,7 @@ class App(tk.Tk):
         self.log_note_var = tk.StringVar(value="")
         self._log_note_raw = ""
         self._log_title_lbl = tk.Label(left, textvariable=self.log_title_var, bg=theme.CARD,
-                                       fg=theme.TEXT, font=(f, 9, "bold"))
+                                       fg=theme.TEXT, font=(f, 10, "bold"))
         self._log_title_lbl.pack(side="left")
         self._log_note_lbl = tk.Label(left, textvariable=self.log_note_var, bg=theme.CARD,
                                       fg=theme.MUTED, font=self.fonts["small"])
@@ -647,7 +678,7 @@ class App(tk.Tk):
         text_wrap.grid_remove()  # 默认收纳，只留标题栏
 
         self.log_text = tk.Text(
-            text_wrap, height=5, wrap="word", bg="#fbfcfe", fg=theme.TEXT,
+            text_wrap, height=5, wrap="word", bg=theme.CARD_SOFT, fg=theme.TEXT,
             font=self.fonts["log"], relief="flat", padx=10, pady=8,
             insertbackground=theme.TEXT, state="disabled", spacing1=1, spacing3=1,
         )
@@ -668,14 +699,17 @@ class App(tk.Tk):
     # ------------------------------------------------------------ 底栏
 
     def _build_footer(self) -> None:
-        """底栏只留状态与进度；执行配置那排按钮已移到环境检测页内底部。"""
-        foot = tk.Frame(self, bg=theme.BG)
-        foot.grid(row=3, column=0, sticky="ew", padx=16, pady=10)
+        """底部状态条：细线分隔 + 白底；只留状态与进度，执行配置按钮在环境检测页内。"""
+        wrap = tk.Frame(self, bg=theme.TOP_BAR)
+        wrap.grid(row=3, column=0, sticky="ew")
+        tk.Frame(wrap, bg=theme.BORDER, height=1).pack(fill="x")
+        foot = tk.Frame(wrap, bg=theme.TOP_BAR)
+        foot.pack(fill="x", padx=20, pady=(7, 7))
         foot.columnconfigure(0, weight=1)
 
-        right = tk.Frame(foot, bg=theme.BG)
+        right = tk.Frame(foot, bg=theme.TOP_BAR)
         right.grid(row=0, column=0, sticky="e")
-        tk.Label(right, textvariable=self.status_var, bg=theme.BG, fg=theme.MUTED,
+        tk.Label(right, textvariable=self.status_var, bg=theme.TOP_BAR, fg=theme.MUTED,
                  font=self.fonts["small"]).pack(side="left", padx=(0, 10))
         self.progress = ttk.Progressbar(right, mode="indeterminate", length=140,
                                         value=0)
@@ -771,7 +805,7 @@ class App(tk.Tk):
         level = getattr(self, "_last_log_level", "info")
         self._log_note_lbl.configure(
             fg={"ok": theme.GREEN, "err": theme.RED, "warn": theme.AMBER,
-                "hint": theme.ACCENT}.get(level, theme.MUTED))
+                "hint": theme.ACCENT, "step": theme.ACCENT}.get(level, theme.MUTED))
         # 折叠态用彩色圆点标示最近一条的级别，绿/红一眼可辨
         self._log_note_raw = ("● " + last) if last else ""
         self._fit_log_note()
@@ -1823,7 +1857,7 @@ class TextDialog(tk.Toplevel):
         wrap.rowconfigure(0, weight=1)
         wrap.columnconfigure(0, weight=1)
 
-        text = tk.Text(wrap, wrap="word", bg="#f7f9fc", fg=theme.TEXT, relief="flat",
+        text = tk.Text(wrap, wrap="word", bg=theme.CARD_SOFT, fg=theme.TEXT, relief="flat",
                        padx=14, pady=12, font=(theme.FONT_FAMILY, 10))
         text.grid(row=0, column=0, sticky="nsew")
         sb = ttk.Scrollbar(wrap, orient="vertical", command=text.yview)

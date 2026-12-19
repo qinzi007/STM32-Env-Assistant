@@ -100,7 +100,7 @@ class NavItem(tk.Frame):
     def __init__(self, master: tk.Misc, text: str, icon: str,
                  command: Callable[[], None], family: str) -> None:
         super().__init__(master, bg=theme.CARD, cursor="hand2",
-                         height=max(36, int(round(44 * scale_factor(master)))))
+                         height=max(34, int(round(40 * scale_factor(master)))))
         self.pack_propagate(False)
         self._command = command
         self._family = family
@@ -169,7 +169,7 @@ class NavBar(tk.Frame):
         k = scale_factor(self)
         for index, (text, icon) in enumerate(items or ITEMS):
             item = NavItem(self, text, icon, lambda i=index: command(i), family)
-            item.pack(fill="x", pady=(int(round((10 if index == 0 else 2) * k)), 0),
+            item.pack(fill="x", pady=(int(round((8 if index == 0 else 4) * k)), 0),
                       padx=(0, int(round(8 * k))))
             self.items.append(item)
 

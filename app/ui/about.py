@@ -33,9 +33,9 @@ class AboutDialog(tk.Toplevel):
         head = tk.Frame(wrap, bg=theme.CARD)
         head.grid(row=0, column=0, sticky="ew", padx=18, pady=(16, 0))
         tk.Label(head, text="STM32 环境配置助手", bg=theme.CARD, fg=theme.TEXT,
-                 font=(f, 15, "bold")).pack(side="left")
+                 font=(f, 13, "bold")).pack(side="left")
         tk.Label(head, text=f"v{__version__}", bg=theme.ACCENT_SOFT, fg=theme.ACCENT,
-                 font=(f, 9), padx=8, pady=2).pack(side="left", padx=(10, 0))
+                 font=(f, 8), padx=7, pady=2).pack(side="left", padx=(9, 0))
 
         meta = tk.Label(wrap,
                         text=f"构建日期 {changelog.build_stamp()}    ·    {changelog.runtime_line()}",
@@ -47,7 +47,7 @@ class AboutDialog(tk.Toplevel):
         text_wrap.rowconfigure(0, weight=1)
         text_wrap.columnconfigure(0, weight=1)
 
-        body = tk.Text(text_wrap, wrap="char", bg="#fbfcfe", fg=theme.TEXT, relief="flat",
+        body = tk.Text(text_wrap, wrap="char", bg=theme.CARD_SOFT, fg=theme.TEXT, relief="flat",
                        padx=12, pady=10, font=(f, 9), spacing1=2, spacing3=2,
                        state="normal")
         body.grid(row=0, column=0, sticky="nsew")

@@ -70,7 +70,6 @@ class ResourcesPage(tk.Frame):
 
         head = tk.Frame(inner, bg=theme.CARD)
         head.pack(fill="x")
-        tk.Frame(head, bg=theme.ACCENT, width=3, height=15).pack(side="left", padx=(0, 8))
         tk.Label(head, text="资源下载", bg=theme.CARD, fg=theme.TEXT,
                  font=(f, 10, "bold")).pack(side="left")
         tk.Label(head, text="双击列表项执行主操作；装没装看「本机检测」子页",

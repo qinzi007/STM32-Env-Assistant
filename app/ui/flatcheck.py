@@ -9,7 +9,7 @@ from app.ui.roundcard import draw_round_rect, scale_factor
 
 
 class FlatCheck(tk.Frame):
-    """外观统一的复选框：未选圆角空框、选中实心蓝底 + 白色对勾，点击整行可切换。"""
+    """蓝白配色复选框：未选浅蓝描边空框，选中蓝色实心 + 白色对勾，点击整行可切换。"""
 
     def __init__(self, master: tk.Misc, text: str, variable: tk.BooleanVar,
                  font: tuple[str, int] | str | None = None,
@@ -22,11 +22,11 @@ class FlatCheck(tk.Frame):
         self._bg = bg
         f = font or ("Microsoft YaHei UI", 9)
 
-        size = int(round(18 * scale_factor(master)))
+        size = int(round(16 * scale_factor(master)))
         self._size = size
         self.box = tk.Canvas(self, width=size, height=size, bg=bg,
                              highlightthickness=0, bd=0, cursor="hand2")
-        self.box.pack(side="left", padx=(0, 2))
+        self.box.pack(side="left", padx=(0, 3))
         self.label = tk.Label(self, text=text, font=f, bg=bg, fg=theme.TEXT,
                               anchor="w", justify="left")
         self.label.pack(side="left", fill="x", expand=True)
@@ -35,8 +35,16 @@ class FlatCheck(tk.Frame):
 
         for widget in (self, self.box, self.label):
             widget.bind("<Button-1>", self._toggle)
+        self.box.bind("<Enter>", lambda _e: self._hover(True))
+        self.box.bind("<Leave>", lambda _e: self._hover(False))
+        self._hovering = False
         self.var.trace_add("write", self._sync)
         self._sync()
+
+    def _hover(self, on: bool) -> None:
+        self._hovering = bool(on)
+        if self._enabled:
+            self._sync()
 
     def _toggle(self, _event: tk.Event | None = None) -> None:
         if not self._enabled:
@@ -53,25 +61,25 @@ class FlatCheck(tk.Frame):
     def _sync(self, *_args: Any) -> None:
         on = bool(self.var.get())
         s = self._size
-        pad = max(1, s // 9)
+        pad = max(1, int(round(s * 0.10)))
         self.box.delete("all")
         if not self._enabled:
             draw_round_rect(self.box, pad, pad, s - pad, s - pad, s * 0.28,
-                            self._bg if on else self._bg,
-                            theme.BORDER if not on else "#d8dde6", 1)
-            self.label.configure(fg="#c3c9d4")
+                            theme.SOFT, theme.BORDER, 1)
+            self.label.configure(fg=theme.FAINT)
             return
 
         if on:
             draw_round_rect(self.box, pad, pad, s - pad, s - pad, s * 0.28,
                             theme.ACCENT, theme.ACCENT, 1)
-            w = max(2, int(round(s / 9)))
+            w = max(2, int(round(s * 0.13)))
             self.box.create_line(s * 0.28, s * 0.52, s * 0.44, s * 0.68,
                                  fill="#ffffff", width=w, capstyle="round")
-            self.box.create_line(s * 0.44, s * 0.68, s * 0.73, s * 0.34,
+            self.box.create_line(s * 0.44, s * 0.68, s * 0.74, s * 0.33,
                                  fill="#ffffff", width=w, capstyle="round")
             self.label.configure(fg=theme.TEXT)
         else:
+            edge = "#9fb3d1" if self._hovering else "#c3cad6"
             draw_round_rect(self.box, pad, pad, s - pad, s - pad, s * 0.28,
-                            self._bg, "#c3cad6", 1)
-            self.label.configure(fg=theme.MUTED)
+                            theme.CARD, edge, 1)
+            self.label.configure(fg=theme.TEXT)

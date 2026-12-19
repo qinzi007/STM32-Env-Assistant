@@ -76,7 +76,7 @@ class StepList(tk.Frame):
 
         tag = str(step.get("tag") or "")
         tag_label = tk.Label(line, text=(tag + " →") if tag else "", bg=self._bg,
-                             fg=theme.ACCENT, font=self._fonts["small"], anchor="e",
+                             fg=theme.BLUE, font=self._fonts["small"], anchor="e",
                              cursor="hand2")
         tag_label.pack(side="right")
 
@@ -105,11 +105,11 @@ class StepList(tk.Frame):
         y0 = (20 * k - side) / 2
         num = row["num"]
         if key in self._done:
-            fill, outline, text, fg = "#e7f6ec", theme.GREEN, "✓", theme.GREEN
+            fill, outline, text, fg = theme.GREEN_SOFT, "", "✓", theme.GREEN
         elif key == self._current:
-            fill, outline, text, fg = theme.ACCENT, "", str(num), "#ffffff"
+            fill, outline, text, fg = theme.BLUE, "", str(num), "#ffffff"
         else:
-            fill, outline, text, fg = "#eef2f8", "#dfe6f1", str(num), theme.MUTED
+            fill, outline, text, fg = theme.SOFT, theme.BORDER, str(num), theme.MUTED
         canvas.create_oval(x0, y0, x0 + side, y0 + side, fill=fill, outline=outline,
                            width=1)
         canvas.create_text(x0 + side / 2, y0 + side / 2, text=text,
@@ -133,7 +133,7 @@ class StepList(tk.Frame):
         self._current = current
         for key, row in self._rows.items():
             self._draw_badge(key)
-            row["title"].configure(fg=theme.ACCENT if key == self._current else theme.TEXT)
+            row["title"].configure(fg=theme.BLUE if key == self._current else theme.TEXT)
 
     # ------------------------------------------------------------ 交互
 
@@ -142,9 +142,9 @@ class StepList(tk.Frame):
         if not row:
             return
         if inside:
-            color = theme.ACCENT_DARK
+            color = theme.BLUE_DARK
         else:
-            color = theme.ACCENT if key == self._current else theme.TEXT
+            color = theme.BLUE if key == self._current else theme.TEXT
         row["title"].configure(fg=color)
 
     def _click(self, step: dict) -> None:

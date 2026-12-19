@@ -10,7 +10,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from . import detect
+from . import build_cache, detect
 from .writers import Config, openocd_args
 
 CREATE_NO_WINDOW = 0x08000000
@@ -130,26 +130,59 @@ def _cache_missing(cfg: Config) -> bool:
 
 
 def needs_configure(cfg: Config, rebuild: bool = False) -> tuple[bool, str]:
-    """构建前判断是否必须重新生成缓存，返回 (需要, 原因)。"""
+    """构建前判断是否必须重新生成缓存，返回 (需要, 原因)。
+
+    复制 / 改名工程后，除了旧路径，还会检查旧工程名、旧生成文件引用与旧产物；
+    判断细节在 app.core.build_cache.inspect()。
+    """
     if rebuild:
         return True, "已勾选强制重新生成"
-    if _cache_missing(cfg):
-        return True, "缺少 CMake 缓存"
-    home = detect.read_cache_home(cfg.project)
-    if detect.is_cache_stale(cfg.project, home):
-        return True, f"缓存指向旧目录 {home}"
+    audit = build_cache.inspect(cfg.project, expected_elf=cfg.elf_name or None)
+    if audit.needs_configure:
+        return True, audit.reason() or "构建缓存与当前工程不一致"
     return False, ""
 
 
-def cmake_configure(cfg: Config, log) -> bool:
-    runner = Runner(log)
-    args = (
-        ["--preset", "Debug", "--fresh"]
-        if cfg.has_presets
-        else ["-S", ".", "-B", "build/Debug", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Debug"]
-    )
+def _clean_build_cache(cfg: Config, audit, log, force: bool = False) -> bool:
+    """按体检结果清理 build 内旧缓存 / 旧产物；失败返回 False 并写日志。"""
+    if not (audit.dirty or force):
+        return True
+    for line in audit.summary_lines():
+        log("warn", f"构建缓存体检：{line}")
+    try:
+        removed = build_cache.clean(audit, force_generated=force)
+    except ValueError as exc:
+        log("err", f"构建缓存清理被拒绝：{exc}")
+        return False
+    if removed:
+        log("ok", f"已清理 build 内 {len(removed)} 项旧缓存/旧产物")
+        for p in removed:
+            try:
+                rel = p.relative_to(cfg.project)
+            except ValueError:
+                rel = p
+            log("info", f"  - {rel.as_posix()}")
+    else:
+        log("info", "build 内没有需要清理的缓存文件")
+    return True
+
+
+def cmake_configure(cfg: Config, log, force: bool = False) -> bool:
+    """清理旧缓存后按当前源码路径 / 工程名重新生成 CMake 配置。"""
+    audit = build_cache.inspect(cfg.project, expected_elf=cfg.elf_name or None)
+    if audit.dirty or force:
+        if not _clean_build_cache(cfg, audit, log, force=force):
+            return False
+    args = build_cache.configure_args(cfg.project, cfg.has_presets)
     log("step", "重新生成 CMake 缓存")
-    return runner.run(cfg.cmake_path, args, cfg.project, _tool_paths(cfg)) == 0
+    ok = Runner(log).run(cfg.cmake_path, args, cfg.project, _tool_paths(cfg)) == 0
+    if ok:
+        after = build_cache.inspect(cfg.project, expected_elf=cfg.elf_name or None)
+        if after.needs_configure:
+            log("warn", f"重新生成后仍检测到缓存不一致：{after.reason()}")
+        else:
+            log("ok", "CMake 缓存已对应当前工程路径与名称")
+    return ok
 
 
 def cmake_build(cfg: Config, rebuild: bool = False, log=None) -> bool:
@@ -157,10 +190,15 @@ def cmake_build(cfg: Config, rebuild: bool = False, log=None) -> bool:
     if not cfg.cmake_path:
         log("err", "未找到 cmake.exe，无法编译")
         return False
+    audit = build_cache.inspect(cfg.project, expected_elf=cfg.elf_name or None)
     need, why = needs_configure(cfg, rebuild)
+    if audit.dirty and not need:
+        # 只有旧产物（缓存本身没问题）：清掉旧产物即可，不必重新配置
+        if not _clean_build_cache(cfg, audit, log):
+            return False
     if need:
         log("warn", f"需要重新生成 CMake 缓存：{why}")
-        if not cmake_configure(cfg, log):
+        if not cmake_configure(cfg, log, force=rebuild):
             return False
     log("step", "编译工程")
     args = ["--build", "--preset", "Debug"] if cfg.has_presets else ["--build", "build/Debug"]
