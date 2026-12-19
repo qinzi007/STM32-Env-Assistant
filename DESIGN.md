@@ -40,7 +40,7 @@ stm32-env-tool/
 │  └─ ui/app.py          主窗口
 ├─ tests/test_core.py    核心逻辑回归测试（构造假工程验证写入结果）
 ├─ build_exe.py          打包脚本
-└─ DESIGN.md / TASK.md / 使用说明.md
+└─ DESIGN.md / 使用说明.md / CHANGELOG.md
 ```
 
 ## 5. 风险预演

@@ -87,31 +87,38 @@ py tools/test_exe.py     # 启动 exe 并截图验证
 
 ```
 app/
-  core/detect.py       工程 / OpenOCD / 工具链 / 芯片 / ELF 检测
-  core/writers.py      备份 + tasks.json / settings.json / .clang-format / CMakeLists 写入
-  core/undo.py         撤销快照 / 按痕迹移除本工具写入的配置
-  core/runner.py       子进程流式执行（cmake / openocd），可取消
-  core/serial_port.py  串口收发与热插拔
-  core/downloader.py   断点续传下载
-  core/resources.py    资源目录与本机安装状态
-  core/maintenance.py  备份保留与旧副本清理
-  ui/stepguide.py      从零开始的分步教学：六格步骤绘制 + 真实进度标记
-  ui/guidedialog.py    「从零开始」弹窗（按内容量高、居中、点步骤跳页）
-  ui/                  主窗口与五个页签、圆角卡片 / 胶囊按钮等自绘控件
-tests/                 核心逻辑回归测试（构造假工程验证写入结果）
-tools/                 开发脚本：截图、界面冒烟、exe 启动测试、更新日志生成
+  core/detect.py         工程 / OpenOCD / 工具链 / 芯片 / ELF 检测
+  core/writers.py        备份 + tasks.json / settings.json / .clang-format / CMakeLists 写入
+  core/sources.py        源文件收录与 #include 校验
+  core/build_cache.py    构建前缓存体检与 build 内白名单清理
+  core/undo.py           撤销快照 / 按痕迹移除本工具写入的配置
+  core/runner.py         子进程流式执行（cmake / openocd），可取消
+  core/serial_port.py    串口收发与热插拔
+  core/quick_commands.py 串口快捷输入的分组与指令持久化
+  core/downloader.py     断点续传下载
+  core/resources.py      资源目录与本机安装状态
+  core/maintenance.py    备份保留与旧副本清理
+  ui/stepguide.py        从零开始的分步教学：六格步骤绘制 + 真实进度标记
+  ui/guidedialog.py      「从零开始」弹窗（按内容量高、居中、点步骤跳页）
+  ui/serial_page.py      串口助手三栏工作台
+  ui/                    主窗口与五个页面、圆角卡片 / 胶囊按钮等自绘控件
+tests/                   核心逻辑回归测试（构造假工程验证写入结果）
+tools/                   开发脚本：截图、界面冒烟、exe 启动测试、更新日志、check_cache / add_sources
 ```
 
 ## 测试
 
 ```bash
-py tests/test_core.py          # 写入层与检测
-py tests/test_serial.py        # 串口收发与复位
-py tests/test_resources.py     # 资源下载与安装检测
-py tests/test_version.py       # 版本号单点维护
-py tests/test_maintenance.py   # 备份清理与异常路径
-py tests/test_undo.py          # 撤销快照与按痕迹移除
-py tools/smoke.py              # 界面级链路冒烟
+py tests/test_core.py           # 写入层与检测
+py tests/test_serial.py         # 串口收发与复位
+py tests/test_sources.py        # 源文件收录与 #include 校验
+py tests/test_resources.py      # 资源下载与安装检测
+py tests/test_version.py        # 版本号单点维护
+py tests/test_maintenance.py    # 备份清理与异常路径
+py tests/test_undo.py           # 撤销快照与按痕迹移除
+py tests/test_build_cache.py    # 构建前缓存体检与白名单清理
+py tests/test_quick_commands.py # 串口快捷输入
+py tools/smoke.py               # 界面级链路冒烟
 ```
 
 ## 适用边界
@@ -125,7 +132,6 @@ py tools/smoke.py              # 界面级链路冒烟
 - [使用说明](使用说明.md)：功能细节、常见问题、发版流程
 - [设计方案](DESIGN.md)：关键设计决策与各版本修订
 - [更新记录](CHANGELOG.md)：由 `app/core/changelog.py` 生成
-- [任务清单](TASK.md)：开发过程记录
 
 ## 许可
 

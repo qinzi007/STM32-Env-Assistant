@@ -25,3 +25,17 @@ tools/*.png
 
 # 截图工具的媒体索引缓存
 *.miora
+
+# 仅本地保留、不上传 GitHub 的开发草稿与旧截图（仍留在本地硬盘）
+TASK.md
+UI方案.md
+design/
+截图/日志栏.png
+截图/烧录器_HLA.png
+截图/烧录器_SWD.png
+截图/源文件收录_include.png
+截图/资源_LED字模助手.png
+截图/shot_tab5.png
+截图/shot_tab5_health.png
+截图/shot_about.png
+截图/shot_dialog_aligned.png
