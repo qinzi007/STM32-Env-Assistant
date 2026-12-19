@@ -1,4 +1,4 @@
-"""主窗口：环境检测页 → 写入选项页 → 编译烧录页，底部常驻日志。"""
+"""主窗口：环境检测（含写入选项 + 执行配置按钮）→ 源文件收录 → 编译烧录 → 串口 → 资源。"""
 from __future__ import annotations
 
 import os
@@ -223,27 +223,25 @@ class App(tk.Tk):
         self.nb.grid(row=0, column=2, sticky="nsew", padx=(16, 0))
 
         self.page_env = ScrollPage(self.nb)
-        self.page_write = ScrollPage(self.nb)
         self.page_sources = SourcesPage(self.nb, self.fonts, self._log, self._project)
         self.page_run = ScrollPage(self.nb)
         self.page_serial = SerialPanel(self.nb, self.fonts, self._log)
         self.page_res = ResourcesPage(self.nb, self.fonts, self._log)
         self.nb.add(self.page_env, text="环境检测")
-        self.nb.add(self.page_write, text="写入选项")
         self.nb.add(self.page_sources, text="源文件收录")
         self.nb.add(self.page_run, text="编译烧录")
         self.nb.add(self.page_serial, text="串口助手")
         self.nb.add(self.page_res, text="资源下载")
 
         self._build_env_page(self.page_env.inner)
-        self._build_write_page(self.page_write.inner)
         self._build_run_page(self.page_run.inner)
         self.nb.bind("<<NotebookTabChanged>>", self._on_tab_changed)
 
     # ------------------------------------------------------------ 卡片
 
     def _card(self, parent: tk.Frame, title: str, subtitle: str = "",
-              grid: tuple[int, int] | None = None, fill: bool = False) -> tk.Frame:
+              grid: tuple[int, int] | None = None, fill: bool = False,
+              bottom_pad: bool = True) -> tk.Frame:
         f = self.fonts["family"]
         card = RoundCard(parent, radius=12)
         if grid is None:
@@ -257,7 +255,7 @@ class App(tk.Tk):
             # 最后一行的卡片不留底部间距，底边才能和页面底边（以及别的页）齐
             card.grid(row=row, column=col, sticky="nsew",
                       padx=(0, 8) if col == 0 else (8, 0),
-                      pady=(0, 8) if row == 0 else 0)
+                      pady=(0, 8) if bottom_pad else 0)
         inner = tk.Frame(card.inner, bg=theme.CARD)
         inner.pack(fill="both", expand=True, padx=16, pady=8)
 
@@ -284,16 +282,18 @@ class App(tk.Tk):
     def _build_env_page(self, page: tk.Frame) -> None:
         f = self.fonts["family"]
         pad = tk.Frame(page, bg=theme.BG)
-        pad.pack(fill="both", expand=True, padx=18, pady=12)
+        # 八张卡 + 页内按钮条刚好一屏，上下留白收紧一点，不然会冒 8px 滚动条
+        pad.pack(fill="both", expand=True, padx=18, pady=8)
 
         cols = tk.Frame(pad, bg=theme.BG)
         cols.pack(fill="both", expand=True)
         cols.columnconfigure(0, weight=1, uniform="envcol")
         cols.columnconfigure(1, weight=1, uniform="envcol")
-        cols.rowconfigure(0, weight=1)
-        cols.rowconfigure(1, weight=1)
+        for row in range(4):
+            cols.rowconfigure(row, weight=1)
 
-        # ---- 左上：OpenOCD；左下：目标芯片；右上：烧录器；右下：工具链
+        # ---- 上排：检测四卡（OpenOCD / 目标芯片 | 烧录器 / 工具链）
+        # ---- 下排：写入选项四卡（构建目录 / 代码格式化 | 编译模式 / 高级修复）
         body = self._card(cols, "OpenOCD", "自动搜索环境变量 / PATH / 各盘符常见目录",
                           grid=(0, 0))
         g = tk.Frame(body, bg=theme.CARD)
@@ -379,19 +379,35 @@ class App(tk.Tk):
             lbl.pack(side="left", fill="x", expand=True)
             self.tool_labels[name] = lbl
 
-    def _build_write_page(self, page: tk.Frame) -> None:
-        pad = tk.Frame(page, bg=theme.BG)
-        pad.pack(fill="both", expand=True, padx=18, pady=12)
+        # ---- 下排：写入选项四卡（和执行配置同页）
+        self._build_write_cards(cols)
 
-        cols = tk.Frame(pad, bg=theme.BG)
-        cols.pack(fill="both", expand=True)
-        cols.columnconfigure(0, weight=1, uniform="wcol")
-        cols.columnconfigure(1, weight=1, uniform="wcol")
-        cols.rowconfigure(0, weight=1)
-        cols.rowconfigure(1, weight=1)
+        # ---- 页内底部：执行配置那一排按钮，不随页面滚动
+        self._build_config_actions(self.page_env.footer)
 
-        # ---- 2×2 栅格：构建目录 / 编译模式、代码格式化 / 高级修复，按行上下齐平
-        body = self._card(cols, "构建目录 build/", "缓存过期会烧到旧程序", grid=(0, 0))
+    def _build_config_actions(self, parent: tk.Misc) -> None:
+        """预览变更 / 执行配置 / 撤销 / 移除：只在环境检测页底部出现。"""
+        bar = tk.Frame(parent, bg=theme.BG)
+        bar.pack(fill="x", padx=18, pady=(8, 10))
+        tk.Frame(bar, bg=theme.BORDER, height=1).pack(fill="x", pady=(0, 10))
+        row = tk.Frame(bar, bg=theme.BG)
+        row.pack(fill="x")
+        self.btn_preview = RoundButton(row, text="预览变更", style="Secondary.TButton",
+                                       command=self.on_preview)
+        self.btn_preview.pack(side="left")
+        self.btn_apply = RoundButton(row, text="执行配置", style="Primary.TButton",
+                                     command=self.on_apply)
+        self.btn_apply.pack(side="left", padx=(10, 0))
+        self.btn_undo = RoundButton(row, text="撤销配置", style="Secondary.TButton",
+                                    command=self.on_undo)
+        self.btn_undo.pack(side="left", padx=(24, 0))
+        self.btn_remove = RoundButton(row, text="移除配置", style="Danger.TButton",
+                                      command=self.on_remove)
+        self.btn_remove.pack(side="left", padx=(10, 0))
+
+    def _build_write_cards(self, cols: tk.Frame) -> None:
+        """写入选项四卡，接在环境检测页下排（第 2、3 行），和检测卡同一栅格。"""
+        body = self._card(cols, "构建目录 build/", "缓存过期会烧到旧程序", grid=(2, 0))
         for value, text, tip in (
             ("keep", "保留 build", "缓存不一致才重建"),
             ("backup_delete", "备份产物后删除", "ELF/HEX/BIN 留在备份目录"),
@@ -411,7 +427,7 @@ class App(tk.Tk):
         self._sync_build_warning()
 
         body = self._card(cols, "代码格式化 .clang-format", "已有且不写入时保持原样",
-                          grid=(1, 0))
+                          grid=(3, 0), bottom_pad=False)
         for value, text in (
             ("skip", "不写入，保留现有文件"),
             ("full", "Allman 完整规则（8 项）"),
@@ -422,7 +438,7 @@ class App(tk.Tk):
         self._check(body, "保存时自动格式化（editor.formatOnSave）",
                     self.format_save_var).pack(anchor="w", pady=(6, 0))
 
-        body = self._card(cols, "编译模式", "可反复切换，托管块只有一份", grid=(0, 1))
+        body = self._card(cols, "编译模式", "可反复切换，托管块只有一份", grid=(2, 1))
         for value, text, tip in (
             ("c", "纯 C 环境", "所有 C 文件按 C 编译"),
             ("cpp_bare", "裸机 C++", "main.c 强制按 C++ 编译"),
@@ -442,7 +458,7 @@ class App(tk.Tk):
                                     values=writers.CXX_STANDARDS, width=8)
         self.std_box.pack(side="left")
 
-        body = self._card(cols, "高级修复与写入", grid=(1, 1))
+        body = self._card(cols, "高级修复与写入", grid=(3, 1), bottom_pad=False)
         self._check(body, "修正 CMAKE_PROJECT_NAME 与目录名不一致",
                     self.fix_name_var).pack(anchor="w", pady=1)
         self._check(body, "修改前备份原文件到 .stm32-env-backups/",
@@ -534,7 +550,7 @@ class App(tk.Tk):
                              font=(self.fonts["mono"], 9))
             value.grid(row=idx, column=1, sticky="w", padx=(4, 0), pady=1)
             self.summary_values[key] = value
-        tk.Label(body, text="先「预览变更」再「执行配置」，写入内容就是这里显示的。",
+        tk.Label(body, text="到「环境检测」页点「预览变更」→「执行配置」，写入内容就是这里显示的。",
                  bg=theme.CARD, fg=theme.MUTED, font=self.fonts["small"], anchor="w",
                  justify="left", wraplength=520).pack(side="bottom", fill="x")
         tk.Frame(body, bg=theme.BORDER, height=1).pack(side="bottom", fill="x", pady=(12, 8))
@@ -652,26 +668,13 @@ class App(tk.Tk):
     # ------------------------------------------------------------ 底栏
 
     def _build_footer(self) -> None:
+        """底栏只留状态与进度；执行配置那排按钮已移到环境检测页内底部。"""
         foot = tk.Frame(self, bg=theme.BG)
         foot.grid(row=3, column=0, sticky="ew", padx=16, pady=10)
-        foot.columnconfigure(4, weight=1)
-
-        self.btn_preview = RoundButton(foot, text="预览变更", style="Secondary.TButton",
-                                      command=self.on_preview)
-        self.btn_preview.grid(row=0, column=0, sticky="w")
-        self.btn_apply = RoundButton(foot, text="执行配置", style="Primary.TButton",
-                                    command=self.on_apply)
-        self.btn_apply.grid(row=0, column=1, sticky="w", padx=(10, 0))
-
-        self.btn_undo = RoundButton(foot, text="撤销配置", style="Secondary.TButton",
-                                    command=self.on_undo)
-        self.btn_undo.grid(row=0, column=2, sticky="w", padx=(24, 0))
-        self.btn_remove = RoundButton(foot, text="移除配置", style="Danger.TButton",
-                                      command=self.on_remove)
-        self.btn_remove.grid(row=0, column=3, sticky="w", padx=(10, 0))
+        foot.columnconfigure(0, weight=1)
 
         right = tk.Frame(foot, bg=theme.BG)
-        right.grid(row=0, column=4, sticky="e")
+        right.grid(row=0, column=0, sticky="e")
         tk.Label(right, textvariable=self.status_var, bg=theme.BG, fg=theme.MUTED,
                  font=self.fonts["small"]).pack(side="left", padx=(0, 10))
         self.progress = ttk.Progressbar(right, mode="indeterminate", length=140,
@@ -1265,14 +1268,14 @@ class App(tk.Tk):
              "desc": "四张卡片都该是 ✔，红字手动指定",
              "tag": "环境检测", "tab": 0},
             {"key": "write", "title": "写入配置",
-             "desc": "预览变更 → 执行配置",
-             "tag": "写入选项", "tab": 1},
+             "desc": "本页下方选好写入选项 → 预览变更 → 执行配置",
+             "tag": "写入配置", "tab": 0},
             {"key": "run", "title": "编译烧录",
              "desc": "点「编译 + 烧录」，结果看下方",
-             "tag": "去执行", "tab": 3},
+             "tag": "去执行", "tab": 2},
             {"key": "serial", "title": "串口输出",
              "desc": "打开串口看 printf 打印",
-             "tag": "串口助手", "tab": 4},
+             "tag": "串口助手", "tab": 3},
         ]
 
     def _jump_step(self, step: dict) -> None:
@@ -1716,10 +1719,17 @@ class App(tk.Tk):
 
         self._sync_cpp_std()
         tab = data.get("tab")
+        count = data.get("tab_count")
         if isinstance(tab, int):
-            if data.get("tab_count") != len(self.nb.tabs()):
-                tab = {2: 3, 3: 4, 4: 5}.get(tab, tab)   # 旧版无「源文件收录」页
-            if 0 <= tab < len(self.nb.tabs()):
+            total = len(self.nb.tabs())
+            if count == 6:
+                # v2.14 及之前：写入选项是独立页；现在并进环境检测（索引 1 被省掉）
+                tab = {1: 0, 2: 1, 3: 2, 4: 3, 5: 4}.get(tab, tab)
+            elif count is None:
+                # 更早版本（5 页：环境检测/写入选项/编译烧录/串口/资源）：只有写入选项→环境检测
+                tab = {1: 0}.get(tab, tab)
+            tab = max(0, min(tab, total - 1))
+            if 0 <= tab < total:
                 self.nb.select(tab)
         if self.project_var.get() and self._project():
             self.after(200, self.on_detect)
@@ -1743,8 +1753,13 @@ class ScrollPage(tk.Frame):
 
     def __init__(self, master: tk.Misc) -> None:
         super().__init__(master, bg=theme.BG)
-        self.canvas = tk.Canvas(self, bg=theme.BG, highlightthickness=0, bd=0)
-        self.vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        # footer 是页面内常驻底栏（不参与滚动，如执行配置按钮组）；空着时高度为 0
+        self.footer = tk.Frame(self, bg=theme.BG)
+        self.footer.pack(side="bottom", fill="x")
+        self.body = tk.Frame(self, bg=theme.BG)
+        self.body.pack(side="top", fill="both", expand=True)
+        self.canvas = tk.Canvas(self.body, bg=theme.BG, highlightthickness=0, bd=0)
+        self.vsb = ttk.Scrollbar(self.body, orient="vertical", command=self.canvas.yview)
         self.canvas.configure(yscrollcommand=self._on_scroll)
         self.canvas.pack(side="left", fill="both", expand=True)
 

@@ -43,8 +43,8 @@ def main() -> int:
         checks = [
             ("窗口标题带版本", ver in app.title()),
             ("版本徽章带版本", app.version_badge.cget("text") == f"v{ver}"),
-            ("页签数为 6", len(app.nb.tabs()) == 6),
-            ("导航项数为 6", app.nav.count() == 6),
+            ("页签数为 5", len(app.nb.tabs()) == 5),
+            ("导航项数为 5", app.nav.count() == 5),
             ("导航高亮与当前页一致",
              app.nav.items[app.nb.index("current")]._active
              and sum(1 for i in app.nav.items if i._active) == 1),
@@ -64,15 +64,15 @@ def main() -> int:
             ok &= cond
 
         # 左导航与 Notebook 双向同步
-        app.nav.items[4]._on_click()
+        app.nav.items[3]._on_click()
         app.update()
-        nav_to_tab = app.nb.index("current") == 4 and app.nav.items[4]._active
+        nav_to_tab = app.nb.index("current") == 3 and app.nav.items[3]._active
         print(("  PASS  " if nav_to_tab else "  FAIL  ") + "点导航切到串口页")
         ok &= nav_to_tab
 
         app.nb.select(1)
         app.update()
-        tab_to_nav = app.nav.items[1]._active and not app.nav.items[4]._active
+        tab_to_nav = app.nav.items[1]._active and not app.nav.items[3]._active
         print(("  PASS  " if tab_to_nav else "  FAIL  ") + "切页后导航高亮同步")
         ok &= tab_to_nav
         app.nb.select(0)
@@ -174,8 +174,8 @@ def main() -> int:
             closed = not dlg.winfo_exists()
         except tk.TclError:
             closed = True
-        guide_checks.append(("点「编译烧录」关闭弹窗并跳到第 3 页",
-                             closed and app.nb.index(app.nb.select()) == 3))
+        guide_checks.append(("点「编译烧录」关闭弹窗并跳到编译烧录页",
+                             closed and app.nb.index(app.nb.select()) == 2))
         app.nb.select(0)
         app.update()
         for name, cond in guide_checks:
@@ -208,7 +208,7 @@ def main() -> int:
 
         # 源文件收录是独立功能：执行配置不碰，只有这一页会改
         src_page = app.page_sources
-        app.nb.select(2)
+        app.nb.select(1)
         app.update()
         src_page.scan(force=True)
         app.update()
@@ -358,8 +358,25 @@ def main() -> int:
         panel.toggle_port()
         app.update()
 
+        # 配置按钮随「环境检测」页走：页内可见，别的页看不到
+        app.nb.select(0)
+        app.update()
+        page_btn_ok = (str(app.btn_apply).startswith(str(app.page_env))
+                       and app.btn_apply.winfo_ismapped())
+        print(("  PASS  " if page_btn_ok else "  FAIL  ")
+              + "执行配置按钮在环境检测页内且可见")
+        ok &= page_btn_ok
+        app.nb.select(1)
+        app.update()
+        hidden_ok = not app.btn_apply.winfo_ismapped()
+        print(("  PASS  " if hidden_ok else "  FAIL  ")
+              + "切到其他页后执行配置按钮不可见")
+        ok &= hidden_ok
+        app.nb.select(0)
+        app.update()
+
         # 资源页：已安装插件必须显示"已安装"且按钮禁用
-        app.nb.select(5)
+        app.nb.select(4)
         deadline = time.time() + 10
         while time.time() < deadline and app.page_res._installed_exts is None:
             app.update()
@@ -374,7 +391,7 @@ def main() -> int:
         ok &= disabled_ok
 
         # 本机检测页：等待扫描完成，检查行数与汇总
-        app.nb.select(5)
+        app.nb.select(4)
         app.page_res.nb.select(1)
         deadline = time.time() + 10
         while time.time() < deadline and app.page_res.page_health._scanning:

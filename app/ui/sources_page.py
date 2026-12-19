@@ -2,7 +2,7 @@
 
 CubeMX 每次 Generate 都会重写 cmake/stm32cubemx/CMakeLists.txt，所以自己加的
 源文件只能写顶层 CMakeLists 的 target_sources / target_include_directories
-（CubeIDE 里「添加文件链接」的等价物）。这一页只干这件事，和「写入选项」解耦。
+（CubeIDE 里「添加文件链接」的等价物）。这一页只干这件事，和「环境检测」页的执行配置解耦。
 """
 from __future__ import annotations
 

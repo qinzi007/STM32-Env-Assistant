@@ -23,7 +23,7 @@ def main() -> int:
     print("window      ", app.winfo_width(), app.winfo_height(), "geom", app.geometry())
     print("header      ", app.winfo_children()[0].winfo_height())
     print("notebook    ", app.nb.winfo_width(), app.nb.winfo_height())
-    for name, page in (("env", app.page_env), ("write", app.page_write), ("run", app.page_run)):
+    for name, page in (("env", app.page_env), ("run", app.page_run)):
         print(f"page[{name}] inner reqheight", page.inner.winfo_reqheight(),
               "canvas height", page.canvas.winfo_height())
     print("log         ", app.log_text.winfo_width(), app.log_text.winfo_height())

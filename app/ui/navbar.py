@@ -13,7 +13,6 @@ from app.ui.roundcard import scale_factor
 
 ITEMS: list[tuple[str, str]] = [
     ("环境检测", "scan"),
-    ("写入选项", "sliders"),
     ("源文件收录", "files"),
     ("编译烧录", "chip"),
     ("串口助手", "terminal"),
@@ -62,12 +61,6 @@ class NavIcon(tk.Canvas):
             self.create_oval(s(2.5), s(2.5), s(12), s(12), outline=c, width=w)
             self.create_line(s(13), s(13), s(16), s(16), fill=c, width=w,
                              capstyle="round")
-        elif name == "sliders":
-            for y in (5, 9, 13):
-                self.create_line(s(2.5), s(y), s(15.5), s(y), fill=c, width=w,
-                                 capstyle="round")
-            self.create_oval(s(4.5), s(2.6), s(8), s(7.4), fill=c, outline=c)
-            self.create_oval(s(10), s(10.6), s(13.5), s(15.4), fill=c, outline=c)
         elif name == "files":
             # 文档 + 折角 + 两条正文线
             self.create_line(s(4.5), s(2.5), s(10.5), s(2.5), s(14), s(6),

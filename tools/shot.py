@@ -36,8 +36,8 @@ def main() -> int:
     app.attributes("-topmost", True)
 
     step = {"i": 0}
-    shots = [("tab1", 0), ("tab2", 1), ("tab_src", 2), ("tab3", 3), ("tab4", 4),
-             ("tab5", 5, 0), ("tab5_health", 5, 1)]
+    shots = [("tab1", 0), ("tab_src", 1), ("tab3", 2), ("tab4", 3),
+             ("tab5", 4, 0), ("tab5_health", 4, 1)]
 
     def capture() -> None:
         if step["i"] < len(shots):
