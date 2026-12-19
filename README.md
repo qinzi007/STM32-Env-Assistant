@@ -6,6 +6,8 @@
 
 当前版本：**v3.2**
 
+> **最近更新**：构建前自动体检复制 / 改名工程的旧 CMake 缓存、旧引用与旧固件（只在 `build` 内白名单清理并自动重配）· 串口助手升级三栏工作台与快捷输入 · 蓝白配色。完整说明见 [Releases](../../releases) 和 [CHANGELOG](CHANGELOG.md)。
+
 ![platform](https://img.shields.io/badge/platform-Windows-2563eb)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776AB)
 ![license](https://img.shields.io/badge/license-MIT-green)
